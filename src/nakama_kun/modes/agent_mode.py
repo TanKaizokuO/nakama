@@ -1,22 +1,37 @@
 """
-modes/agent_mode.py — Agent Mode: agentic execution loop with tool calling.
+modes/agent_mode.py — Agent Mode: LangGraph streaming execution with Rich Live TUI.
 
-Phase 4: The agent receives a user task, calls workspace tools in a loop,
-appends tool results to the message history, and continues until the LLM
-produces a final answer (finish_reason == "stop") or the iteration limit is hit.
+The agent receives a user task, streams LangGraph node updates, and renders a
+developer-focused real-time execution monitor:
+
+  ┌──────────────────────────────────────────────────────┐  Header
+  ├─────────────────────┬────────────────────────────────┤
+  │ Workflow Exec Graph │ Evidence Summary                │  Body
+  ├─────────────────────┼────────────────────────────────┤
+  │ Active Agent Panel  │ Execution Timeline             │
+  ├─────────────────────┤                                │
+  │ Telemetry Panel     │                                │
+  └─────────────────────┴────────────────────────────────┘
+  ┌──────────────────────────────────────────────────────┐  Debug Drawer
+  │ Debug Trace (collapsed by default)                   │
+  └──────────────────────────────────────────────────────┘
 """
 
 from __future__ import annotations
 
 import asyncio
+import collections
 import os
 import time
 from typing import Any
 
 import questionary
+from rich.align import Align
+from rich.layout import Layout
 from rich.live import Live
 from rich.markdown import Markdown
 from rich.panel import Panel
+from rich.table import Table
 from rich.text import Text
 
 from nakama_kun.ai.exceptions import (
@@ -34,20 +49,44 @@ from nakama_kun.tools import ToolRegistry, ToolRouter, build_default_registry
 from nakama_kun.ui.console import console
 from nakama_kun.ui.menus import _MENU_STYLE
 
-# Maximum tool-call rounds per single user request before forcing a stop.
-_MAX_ITERATIONS: int = 10
+
+# ---------------------------------------------------------------------------
+# Node label mapping: internal graph name → human-readable short label
+# ---------------------------------------------------------------------------
+
+NODE_LABELS: dict[str, str] = {
+    "supervisor_agent_node": "Supervisor",
+    "planner_agent_node":    "Planner",
+    "retriever_agent_node":  "Retriever",
+    "coder_agent_node":      "Coder",
+    "test_agent_node":       "Tester",
+    "security_agent_node":   "Security",
+    "verifier_agent_node":   "Verifier",
+    "reviewer_agent_node":   "Reviewer",
+    "final_response":        "Final Response",
+}
+
+# Ordered display sequence for the workflow graph panel
+NODE_ORDER: list[str] = [
+    "supervisor_agent_node",
+    "planner_agent_node",
+    "retriever_agent_node",
+    "coder_agent_node",
+    "test_agent_node",
+    "security_agent_node",
+    "verifier_agent_node",
+    "reviewer_agent_node",
+    "final_response",
+]
+
+# Verbose mode driven by environment variable
+_VERBOSE_MODE: bool = os.environ.get("NAKAMA_VERBOSE", "0").strip() == "1"
+_LOG_DRAWER_LINES: int = 12 if _VERBOSE_MODE else 3
+_LOG_DRAWER_SIZE: int = 14 if _VERBOSE_MODE else 5
 
 
 class AgentMode(BaseMode):
-    """Agent Mode — agentic execution loop with workspace tool access.
-
-    Each user request kicks off a multi-round loop:
-      1. Build message list (system + history + new user message).
-      2. Send to LLM with tool schemas.
-      3. If the model requests tool calls, execute them and append results.
-      4. Repeat until finish_reason == "stop" or iteration limit.
-      5. Render the final answer with Rich Markdown.
-    """
+    """Agent Mode — streaming LangGraph execution with a Rich Live TUI dashboard."""
 
     name: str = "Agent Mode"
 
@@ -124,7 +163,6 @@ class AgentMode(BaseMode):
             for tool in new_mcp_tools:
                 self._registry.register(tool)
 
-            tool_schemas = self._registry.all_schemas()
             console.print(
                 f"[dim]Tools available: {', '.join(self._registry.names())}[/dim]\n"
             )
@@ -148,10 +186,8 @@ class AgentMode(BaseMode):
                     if user_input.lower() == "exit":
                         break
 
-                    # Run the agentic loop for this user request
-                    final_answer = await self._agent_loop(
-                        user_input, history, tool_schemas
-                    )
+                    # Run the streaming LangGraph agent loop
+                    final_answer = await self._agent_loop(user_input, history)
 
                     if final_answer:
                         console.print("\n[bold cyan]nakama_kun:[/bold cyan]")
@@ -190,13 +226,16 @@ class AgentMode(BaseMode):
 
         return NavSignal.BACK
 
+    # ------------------------------------------------------------------
+    # Core agent loop — streaming LangGraph + Rich Live dashboard
+    # ------------------------------------------------------------------
+
     async def _agent_loop(
         self,
         user_task: str,
         history: list[Message],
-        tool_schemas: list[dict[str, Any]],
     ) -> str:
-        """Run the task using LangGraph orchestration workflow."""
+        """Execute the task via LangGraph astream and render a live TUI dashboard."""
         import uuid
 
         from loguru import logger
@@ -205,17 +244,52 @@ class AgentMode(BaseMode):
         from nakama_kun.memory import get_memory_repository
         from nakama_kun.orchestration.nodes import RESEARCH_THRESHOLD
         from nakama_kun.orchestration.workflow import build_agent_graph
+        from nakama_kun.rag import get_retriever
+        from nakama_kun.utils.telemetry import TelemetryCollector
 
         task_id = str(uuid.uuid4())
         repo = get_memory_repository()
 
-        # Log task execution start
         try:
             repo.save_task_metadata(task_id, user_task, "running")
         except Exception as e:
             logger.warning(f"Failed to log task execution start: {e}")
 
-        # Initialize planner and build the orchestrator graph
+        # ── Telemetry setup ────────────────────────────────────────────
+        telemetry = TelemetryCollector.get_instance()
+        telemetry.reset(thread_id=task_id, workspace_root=self._workspace_root)
+
+        # ── Timeline & debug log buffers ───────────────────────────────
+        timeline_events: collections.deque[str] = collections.deque(maxlen=200)
+        verbose_logs: collections.deque[str] = collections.deque(maxlen=500)
+
+        session_start: float = time.monotonic()
+
+        def _ts() -> str:
+            return time.strftime("%H:%M:%S")
+
+        timeline_events.append(f"[{_ts()}] Telemetry initialized — task starting")
+
+        # ── Local loguru sink ──────────────────────────────────────────
+        def local_log_handler(message: Any) -> None:
+            record = getattr(message, "record", None)
+            text = record["message"] if record else str(message)
+
+            if "[LangGraph]" in text:
+                clean = text.replace("[LangGraph]", "").strip()
+                timeline_events.append(f"[{_ts()}] ◆ {clean}")
+            elif "[FS_TOOL_PROXY]" in text:
+                clean = text.replace("[FS_TOOL_PROXY]", "🔧 FS:").strip()
+                timeline_events.append(f"[{_ts()}] {clean}")
+            elif "[RAG Vector Ingestion]" in text:
+                clean = text.replace("[RAG Vector Ingestion]", "🔍 RAG:").strip()
+                timeline_events.append(f"[{_ts()}] {clean}")
+            else:
+                verbose_logs.append(f"[{_ts()}] {text[:160]}")
+
+        sink_id = logger.add(local_log_handler, level="INFO")
+
+        # ── LangGraph setup ────────────────────────────────────────────
         planner_service = PlannerService(self._chat_service)
         graph = build_agent_graph(
             chat_service=self._chat_service,
@@ -224,8 +298,6 @@ class AgentMode(BaseMode):
             tool_router=self._router,
         ).compile()
 
-        # Retrieve matching codebase chunks for initial context
-        from nakama_kun.rag import get_retriever
         initial_messages = list(history)
         retriever = get_retriever(self._workspace_root)
         if retriever is not None:
@@ -233,7 +305,6 @@ class AgentMode(BaseMode):
             if rag_context:
                 initial_messages.append(Message(role="system", content=rag_context))
 
-        # Build initial workflow state
         initial_state: dict[str, Any] = {
             "goal": user_task,
             "plan": None,
@@ -272,178 +343,316 @@ class AgentMode(BaseMode):
             },
         }
 
-        # Keep history in-sync
         history.append(Message(role="user", content=user_task))
 
-        # Reset centralized TelemetryCollector
-        from nakama_kun.utils.telemetry import TelemetryCollector
-        telemetry = TelemetryCollector.get_instance()
-        telemetry.reset(thread_id=task_id, workspace_root=self._workspace_root)
+        config = {"configurable": {"thread_id": task_id}}
 
-        # Setup local timeline feed
-        timeline_events: list[str] = []
-        def format_time() -> str:
-            return time.strftime("%H:%M:%S")
+        # ── Elapsed time counter (background async task) ───────────────
+        elapsed_s: list[int] = [0]   # mutable container so nested closure can update
+        stop_clock = asyncio.Event()
 
-        timeline_events.append(f"[{format_time()}] Telemetry initialized. Starting task...")
+        async def _tick_clock() -> None:
+            while not stop_clock.is_set():
+                await asyncio.sleep(1)
+                elapsed_s[0] += 1
 
-        # Setup log interception for TUI collapsible debug panel
-        verbose_logs: list[str] = []
-        
-        # Local log callback to feed the timeline and verbose logs
-        def local_log_handler(message: Any) -> None:
-            record = getattr(message, "record", None)
-            text = record["message"] if record else str(message)
-            
-            # Map clean messages to timeline feed
-            if "[LangGraph]" in text or "[FS_TOOL_PROXY]" in text or "[RAG Vector Ingestion]" in text:
-                clean_text = text.replace("[LangGraph]", "").replace("[FS_TOOL_PROXY]", "🔧 FS Proxy:").strip()
-                timeline_events.append(f"[{format_time()}] {clean_text}")
-            else:
-                verbose_logs.append(f"[{format_time()}] {text}")
+        clock_task = asyncio.create_task(_tick_clock())
 
-        # Register local logger sink
-        from loguru import logger
-        sink_id = logger.add(local_log_handler, level="INFO")
+        # ── Runtime state ──────────────────────────────────────────────
+        iteration_count: list[int] = [0]
+        last_node: list[str | None] = [None]
+        prev_node: list[str | None] = [None]
+        agent_calls: list[int] = [0]
+        final_answer: list[str] = ["Task completed."]
 
-        # Live Layout Components imports
-        from rich.layout import Layout
-        from rich.table import Table
-        from rich.align import Align
-
-        def make_layout() -> Layout:
-            l = Layout()
-            l.split_column(
+        # ── Layout builder ─────────────────────────────────────────────
+        def _make_layout() -> Layout:
+            root = Layout()
+            root.split_column(
                 Layout(name="header", size=3),
                 Layout(name="body", ratio=1),
-                Layout(name="logs", size=8)
+                Layout(name="logs", size=_LOG_DRAWER_SIZE),
             )
-            l["body"].split_row(
+            root["body"].split_row(
                 Layout(name="left", ratio=1),
-                Layout(name="right", ratio=1)
+                Layout(name="right", ratio=1),
             )
-            l["left"].split_column(
-                Layout(name="graph", size=5),
-                Layout(name="active_agent", size=7),
-                Layout(name="telemetry", size=8)
+            root["left"].split_column(
+                Layout(name="graph", ratio=3),
+                Layout(name="active_agent", ratio=2),
+                Layout(name="telemetry", ratio=2),
             )
-            l["right"].split_column(
-                Layout(name="evidence", size=7),
-                Layout(name="timeline", ratio=1)
+            root["right"].split_column(
+                Layout(name="evidence", ratio=2),
+                Layout(name="timeline", ratio=3),
             )
-            return l
+            return root
 
-        def generate_renderable() -> Layout:
-            snap = telemetry.get_snapshot()
-            lay = make_layout()
+        # ── Panel builders ─────────────────────────────────────────────
+        def _format_elapsed(s: int) -> str:
+            h, rem = divmod(s, 3600)
+            m, sec = divmod(rem, 60)
+            if h:
+                return f"{h:02d}:{m:02d}:{sec:02d}"
+            return f"{m:02d}:{sec:02d}"
 
-            # Header
-            header_text = Text(f"nakama_kun Telemetry Monitor | Thread: {snap['thread_id'][:8]}...", style="bold magenta", justify="center")
-            lay["header"].update(Panel(header_text, border_style="magenta"))
+        def _build_header(snap: dict[str, Any]) -> Panel:
+            tid = snap["thread_id"]
+            tid_short = tid[:8] if len(tid) >= 8 else tid
+            model = self._chat_service.provider.settings.openrouter_model
+            elapsed = _format_elapsed(elapsed_s[0])
+            text = Text(
+                f"nakama_kun  ◈  Thread: {tid_short}…  ◈  Model: {model}  ◈  Elapsed: {elapsed}",
+                style="bold magenta",
+                justify="center",
+            )
+            return Panel(text, border_style="magenta", padding=(0, 1))
 
-            # Graph
-            track_str = telemetry.build_execution_track()
-            lay["graph"].update(Panel(Text(track_str, style="cyan"), title="Workflow Execution Path", border_style="cyan"))
+        def _build_graph_panel(snap: dict[str, Any]) -> Panel:
+            dag = snap["dag_states"]
+            cur = snap["active_node"]
+            table = Table.grid(expand=True, padding=(0, 1))
+            table.add_column(width=3, no_wrap=True)   # icon
+            table.add_column(ratio=1)                  # label
+            table.add_column(width=12, no_wrap=True)  # status tag
 
-            # Active Agent Panel
+            for node_key in NODE_ORDER:
+                state = dag.get(node_key, "PENDING")
+                label = NODE_LABELS.get(node_key, node_key)
+                if state == "COMPLETED":
+                    icon = Text("✓", style="bold bright_green")
+                    tag = Text("done", style="dim green")
+                    label_style = "dim"
+                elif state == "RUNNING":
+                    icon = Text("⟳", style="bold bright_yellow")
+                    tag = Text("running", style="bold bright_yellow")
+                    label_style = "bold bright_yellow"
+                elif state == "FAILED":
+                    icon = Text("✗", style="bold bright_red")
+                    tag = Text("failed", style="dim red")
+                    label_style = "dim red"
+                else:
+                    icon = Text("○", style="dim white")
+                    tag = Text("pending", style="dim")
+                    label_style = "dim"
+
+                table.add_row(icon, Text(label, style=label_style), tag)
+
+            prev_label = NODE_LABELS.get(prev_node[0] or "", "—") if prev_node[0] else "—"
+            cur_label  = NODE_LABELS.get(cur, "—") if cur and cur != "N/A" else "Idle"
+
+            footer = Text(
+                f" ▸ Previous: {prev_label}   Current: {cur_label}   Iterations: {iteration_count[0]}",
+                style="dim cyan",
+            )
+            inner = Table.grid(expand=True)
+            inner.add_column(ratio=1)
+            inner.add_row(table)
+            inner.add_row(footer)
+
+            return Panel(
+                inner,
+                title="[bold cyan]Workflow Execution Graph[/bold cyan]",
+                border_style="cyan",
+                padding=(0, 1),
+            )
+
+        def _build_active_agent_panel(snap: dict[str, Any]) -> Panel:
             active_node = snap["active_node"]
-            active_name = active_node.replace("_agent_node", "").upper() if active_node != "N/A" else "SUPERVISOR"
-            agent_details = (
-                f"[bold yellow]Active Subroutine:[/bold yellow] {active_name}\n"
-                f"[bold yellow]Local Process:[/bold yellow] {snap['local_process']}\n"
-                f"[bold yellow]Current Task:[/bold yellow] {user_task[:60]}..."
-            )
-            lay["active_agent"].update(Panel(Text.from_markup(agent_details), title="Active Thread context", border_style="yellow"))
+            agent_name = NODE_LABELS.get(active_node, "Supervisor") if active_node != "N/A" else "Supervisor"
+            process = snap["local_process"]
+            elapsed = _format_elapsed(elapsed_s[0])
 
-            # Telemetry Panel
-            t_table = Table.grid(expand=True)
-            t_table.add_column(ratio=1)
-            t_table.add_column(ratio=1)
-            t_table.add_row(
-                f"[cyan]Workspace Files:[/cyan] {snap['total_files']}",
-                f"[cyan]API Retries:[/cyan] {snap['api_retries']}"
-            )
-            t_table.add_row(
-                f"[cyan]Token Accumulator:[/cyan] {snap['total_tokens']}",
-                f"[cyan]Vector Queries:[/cyan] {snap['vector_queries']}"
-            )
-            t_table.add_row(
-                f"[cyan]Prompt / Completion:[/cyan] {snap['prompt_tokens']} / {snap['completion_tokens']}",
-                f"[cyan]RAG Ingestion Ratio:[/cyan] {snap['rag_final_matches']}/{snap['rag_raw_matches']}"
-            )
-            lay["telemetry"].update(Panel(t_table, title="LLM & RAG Telemetry", border_style="blue"))
+            # Truncate goal to fit the panel
+            goal_display = user_task[:80] + "…" if len(user_task) > 80 else user_task
 
-            # Evidence Panel
-            e_details = (
-                f"[bold green]Files Examined:[/bold green] {len(snap['files_targeted'])}\n"
-                f"[bold green]Files Modified:[/bold green] {len(snap['files_modified'])}\n"
-                f"[bold green]Total Workspace Touch:[/bold green] {len(snap['files_touched'])}\n"
-                f"[bold green]Scope:[/bold green] {', '.join([os.path.basename(f) for f in snap['files_touched'][:3]])}..."
+            table = Table.grid(expand=True, padding=(0, 1))
+            table.add_column(width=22, no_wrap=True, style="bold yellow")
+            table.add_column(ratio=1)
+            table.add_row("Active Subroutine:", Text(agent_name, style="bold bright_yellow"))
+            table.add_row("Current Process:", Text(process, style="white", overflow="fold"))
+            table.add_row("Objective:", Text(goal_display, style="dim white", overflow="fold"))
+            table.add_row("Elapsed:", Text(elapsed, style="cyan"))
+            table.add_row("Agent Calls:", Text(str(agent_calls[0]), style="cyan"))
+
+            return Panel(
+                table,
+                title="[bold yellow]Active Agent Monitor[/bold yellow]",
+                border_style="yellow",
+                padding=(0, 1),
             )
-            lay["evidence"].update(Panel(Text.from_markup(e_details), title="Evidence Collection Summary", border_style="green"))
 
-            # Timeline
-            timeline_str = "\n".join(timeline_events[-6:])
-            lay["timeline"].update(Panel(Text(timeline_str, style="dim"), title="Chronological execution timeline", border_style="white"))
+        def _build_telemetry_panel(snap: dict[str, Any]) -> Panel:
+            table = Table.grid(expand=True, padding=(0, 1))
+            table.add_column(ratio=1)
+            table.add_column(ratio=1)
 
-            # Logs (collapsible/scrolling)
-            log_str = "\n".join(verbose_logs[-4:]) if verbose_logs else "No debug logs captured yet."
-            lay["logs"].update(Panel(Text(log_str, style="dim italic"), title="Collapsed Debug Trace (--verbose)", border_style="red"))
+            total_tok = snap["total_tokens"]
+            prompt_tok = snap["prompt_tokens"]
+            comp_tok = snap["completion_tokens"]
+            retries = snap["api_retries"]
+            vq = snap["vector_queries"]
+            raw = snap["rag_raw_matches"]
+            final_m = snap["rag_final_matches"]
+            ratio_pct = snap["rag_compression_ratio"]
+            ws_files = snap["total_files"]
+            elapsed = _format_elapsed(elapsed_s[0])
 
+            table.add_row(
+                Text(f"⏱  Runtime: {elapsed}", style="cyan"),
+                Text(f"⚙  API Retries: {retries}", style="yellow" if retries else "dim"),
+            )
+            table.add_row(
+                Text(f"🔤  Tokens: {total_tok:,}", style="cyan"),
+                Text(f"🔍  RAG Queries: {vq}", style="cyan"),
+            )
+            table.add_row(
+                Text(f"   ↳ Prompt: {prompt_tok:,}  Completion: {comp_tok:,}", style="dim"),
+                Text(f"   ↳ {final_m}/{raw}  ({ratio_pct:.1f}% retained)", style="dim"),
+            )
+            table.add_row(
+                Text(f"📂  Workspace Files: {ws_files:,}", style="cyan"),
+                Text(f"🤖  Agent Calls: {agent_calls[0]}", style="cyan"),
+            )
+
+            return Panel(
+                table,
+                title="[bold blue]LLM & RAG Telemetry[/bold blue]",
+                border_style="blue",
+                padding=(0, 1),
+            )
+
+        def _build_evidence_panel(snap: dict[str, Any]) -> Panel:
+            targeted = snap["files_targeted"]
+            modified = snap["files_modified"]
+            touched  = snap["files_touched"]
+
+            # Show last 5 basenames
+            recent_names = [os.path.basename(f) for f in touched[-5:]]
+            scope_str = "  ".join(recent_names) if recent_names else "none"
+
+            table = Table.grid(expand=True, padding=(0, 1))
+            table.add_column(width=24, no_wrap=True, style="bold green")
+            table.add_column(ratio=1)
+            table.add_row("Files Examined:", Text(str(len(targeted)), style="bright_green"))
+            table.add_row("Files Modified:", Text(str(len(modified)), style="bright_green" if modified else "dim"))
+            table.add_row("Total IO Touch:", Text(str(len(touched)), style="bright_green"))
+            table.add_row("Recent Files:", Text(scope_str, style="dim", overflow="fold"))
+
+            return Panel(
+                table,
+                title="[bold green]Evidence Summary[/bold green]",
+                border_style="green",
+                padding=(0, 1),
+            )
+
+        def _build_timeline_panel() -> Panel:
+            recent = list(timeline_events)[-12:]
+            lines = "\n".join(recent) if recent else "Waiting for first node to fire…"
+            return Panel(
+                Text(lines, style="dim white", overflow="fold"),
+                title="[bold white]Execution Timeline[/bold white]",
+                border_style="white",
+                padding=(0, 1),
+            )
+
+        def _build_log_drawer() -> Panel:
+            if _VERBOSE_MODE:
+                recent = list(verbose_logs)[-_LOG_DRAWER_LINES:]
+                title = "[bold red]Debug Trace (verbose)[/bold red]"
+            else:
+                recent = list(verbose_logs)[-_LOG_DRAWER_LINES:]
+                title = "[dim red]Debug Trace (set NAKAMA_VERBOSE=1 to expand)[/dim red]"
+            lines = "\n".join(recent) if recent else "[dim]No debug output captured.[/dim]"
+            return Panel(
+                Text(lines, style="dim italic", overflow="fold"),
+                title=title,
+                border_style="red",
+                padding=(0, 1),
+            )
+
+        def _generate_renderable() -> Layout:
+            snap = telemetry.get_snapshot()
+            lay = _make_layout()
+            lay["header"].update(_build_header(snap))
+            lay["graph"].update(_build_graph_panel(snap))
+            lay["active_agent"].update(_build_active_agent_panel(snap))
+            lay["telemetry"].update(_build_telemetry_panel(snap))
+            lay["evidence"].update(_build_evidence_panel(snap))
+            lay["timeline"].update(_build_timeline_panel())
+            lay["logs"].update(_build_log_drawer())
             return lay
 
-        # Launch streaming display
-        config = {"configurable": {"thread_id": task_id}}
-        last_node = None
+        # ── Streaming execution + Live TUI ─────────────────────────────
+        try:
+            with Live(
+                _generate_renderable(),
+                screen=True,
+                auto_refresh=True,
+                refresh_per_second=4,
+            ) as live:
+                try:
+                    async for update in graph.astream(
+                        initial_state, config=config, stream_mode="updates"
+                    ):
+                        node_name, node_data = next(iter(update.items()))
+                        iteration_count[0] += 1
+                        agent_calls[0] += 1
 
-        with Live(generate_renderable(), screen=True, auto_refresh=True, refresh_per_second=4) as live:
+                        # Track node transitions
+                        if last_node[0] and last_node[0] != node_name:
+                            prev_node[0] = last_node[0]
+
+                        last_node[0] = node_name
+
+                        # Extract final response if this is the final_response node
+                        if node_name == "final_response":
+                            if node_data.get("final_response"):
+                                final_answer[0] = node_data["final_response"]
+
+                        # Capture tool call events for timeline
+                        if "tool_results" in node_data and node_data["tool_results"]:
+                            latest_tool = node_data["tool_results"][-1]
+                            t_name = latest_tool.get("tool", "unknown")
+                            success = latest_tool.get("success", False)
+                            status_icon = "✓" if success else "✗"
+                            timeline_events.append(
+                                f"[{_ts()}] {status_icon} {t_name}"
+                            )
+
+                        live.update(_generate_renderable())
+
+                    # Mark final node completed
+                    if last_node[0]:
+                        timeline_events.append(f"[{_ts()}] ✓ Graph execution complete")
+
+                    try:
+                        repo.save_task_metadata(task_id, user_task, "done")
+                    except Exception as e:
+                        logger.warning(f"Failed to log task success: {e}")
+
+                except Exception as exc:
+                    timeline_events.append(f"[{_ts()}] ✗ Execution error: {exc}")
+                    try:
+                        repo.save_task_metadata(task_id, user_task, "failed")
+                    except Exception as e:
+                        logger.warning(f"Failed to log task failure: {e}")
+                    live.update(_generate_renderable())
+                    raise exc
+
+            # ── Exit alternate screen cleanly before questionary prompt ──
+            console.clear()
+
+        finally:
+            stop_clock.set()
+            clock_task.cancel()
             try:
-                async for update in graph.astream(initial_state, config=config, stream_mode="updates"):
-                    node_name = list(update.keys())[0]
-                    node_data = list(update.values())[0]
+                await clock_task
+            except asyncio.CancelledError:
+                pass
+            logger.remove(sink_id)
 
-                    if last_node and last_node != node_name:
-                        telemetry.mark_node_completed(last_node)
-                        timeline_events.append(f"[{format_time()}] Node completed: {last_node}")
-
-                    last_node = node_name
-                    telemetry.mark_node_running(node_name)
-                    timeline_events.append(f"[{format_time()}] Node executing: {node_name}")
-
-                    # Intercept tool calls for timeline
-                    if "tool_results" in node_data and node_data["tool_results"]:
-                        latest_tool = node_data["tool_results"][-1]
-                        success = latest_tool.get("success")
-                        t_name = latest_tool.get("tool")
-                        status = "✓" if success else "✗"
-                        timeline_events.append(f"[{format_time()}] {status} Tool call: {t_name}")
-
-                    live.update(generate_renderable())
-
-                if last_node:
-                    telemetry.mark_node_completed(last_node)
-
-                # Get final answer
-                final_state = await graph.ainvoke(initial_state, config=config)
-                final_answer = final_state.get("final_response") or "Task completed."
-
-                # Log task completion success
-                try:
-                    repo.save_task_metadata(task_id, user_task, "done")
-                except Exception as e:
-                    logger.warning(f"Failed to log task success: {e}")
-
-                return final_answer
-
-            except Exception as exc:
-                # Log task execution failure
-                try:
-                    repo.save_task_metadata(task_id, user_task, "failed")
-                except Exception as e:
-                    logger.warning(f"Failed to log task failure: {e}")
-                raise exc
-            finally:
-                logger.remove(sink_id)
+        return final_answer[0]
 
     async def _execute_tool_call(self, tc: ToolCall) -> str:
         """Dispatch a single ``ToolCall`` and return the result as a string."""

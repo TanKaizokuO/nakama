@@ -8,6 +8,11 @@ os.makedirs(log_dir, exist_ok=True)
 log_file = os.path.join(log_dir, "nakama_kun.log")
 
 # Setup logger configuration
+try:
+    logger.remove(0)
+except Exception:
+    pass
+
 logger.add(
     log_file,
     rotation="10 MB",

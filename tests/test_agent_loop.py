@@ -137,10 +137,30 @@ class TestAgentLoop:
                 "messages": [Message(role="assistant", content="SecurityAgent validation completed. Found 0 vulnerability warning(s) and 0 blocked action(s).")],
                 "status": "verifying",
             }
+        async def mock_verifier_execute(state: dict[str, Any]) -> dict[str, Any]:
+            from nakama_kun.orchestration.verification import VerificationReport
+            report = VerificationReport(
+                files_created=[],
+                files_modified=[],
+                existence_checks=[],
+                command_results=[],
+                workspace_snapshot=[],
+                summary="Mocked verification passed",
+            )
+            return {
+                "verification_report": report,
+                "evidence_store": None,
+                "created_artifacts": [],
+                "missing_artifacts": [],
+                "status": "reviewing",
+                "agent_history": [],
+                "messages": [Message(role="assistant", content="Verifier completed verification")],
+            }
             
         with patch("nakama_kun.agents.retriever.RetrieverAgent.execute", side_effect=mock_retriever_execute), \
              patch("nakama_kun.agents.test_agent.TestAgent.execute", side_effect=mock_test_agent_execute), \
-             patch("nakama_kun.agents.security.SecurityAgent.execute", side_effect=mock_security_agent_execute):
+             patch("nakama_kun.agents.security.SecurityAgent.execute", side_effect=mock_security_agent_execute), \
+             patch("nakama_kun.agents.verifier.VerifierAgent.execute", side_effect=mock_verifier_execute):
             yield
 
     def _make_chat_service(self, responses: list[AIResponse]) -> Any:

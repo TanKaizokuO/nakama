@@ -84,6 +84,9 @@ _VERBOSE_MODE: bool = os.environ.get("NAKAMA_VERBOSE", "0").strip() == "1"
 _LOG_DRAWER_LINES: int = 12 if _VERBOSE_MODE else 3
 _LOG_DRAWER_SIZE: int = 14 if _VERBOSE_MODE else 5
 
+# Maximum tool-call rounds per single user request before forcing a stop.
+_MAX_ITERATIONS: int = 10
+
 
 class AgentMode(BaseMode):
     """Agent Mode — streaming LangGraph execution with a Rich Live TUI dashboard."""
@@ -234,6 +237,7 @@ class AgentMode(BaseMode):
         self,
         user_task: str,
         history: list[Message],
+        tool_schemas: list[dict[str, Any]] | None = None,
     ) -> str:
         """Execute the task via LangGraph astream and render a live TUI dashboard."""
         import uuid
@@ -584,13 +588,11 @@ class AgentMode(BaseMode):
             return lay
 
         # ── Streaming execution + Live TUI ─────────────────────────────
+        # ── Streaming execution + Live TUI ─────────────────────────────
+        is_test = "PYTEST_CURRENT_TEST" in os.environ or not console.is_terminal
+
         try:
-            with Live(
-                _generate_renderable(),
-                screen=True,
-                auto_refresh=True,
-                refresh_per_second=4,
-            ) as live:
+            if is_test:
                 try:
                     async for update in graph.astream(
                         initial_state, config=config, stream_mode="updates"
@@ -599,18 +601,15 @@ class AgentMode(BaseMode):
                         iteration_count[0] += 1
                         agent_calls[0] += 1
 
-                        # Track node transitions
                         if last_node[0] and last_node[0] != node_name:
                             prev_node[0] = last_node[0]
 
                         last_node[0] = node_name
 
-                        # Extract final response if this is the final_response node
                         if node_name == "final_response":
                             if node_data.get("final_response"):
                                 final_answer[0] = node_data["final_response"]
 
-                        # Capture tool call events for timeline
                         if "tool_results" in node_data and node_data["tool_results"]:
                             latest_tool = node_data["tool_results"][-1]
                             t_name = latest_tool.get("tool", "unknown")
@@ -620,9 +619,6 @@ class AgentMode(BaseMode):
                                 f"[{_ts()}] {status_icon} {t_name}"
                             )
 
-                        live.update(_generate_renderable())
-
-                    # Mark final node completed
                     if last_node[0]:
                         timeline_events.append(f"[{_ts()}] ✓ Graph execution complete")
 
@@ -637,11 +633,65 @@ class AgentMode(BaseMode):
                         repo.save_task_metadata(task_id, user_task, "failed")
                     except Exception as e:
                         logger.warning(f"Failed to log task failure: {e}")
-                    live.update(_generate_renderable())
                     raise exc
+            else:
+                with Live(
+                    _generate_renderable(),
+                    screen=True,
+                    auto_refresh=True,
+                    refresh_per_second=4,
+                ) as live:
+                    try:
+                        async for update in graph.astream(
+                            initial_state, config=config, stream_mode="updates"
+                        ):
+                            node_name, node_data = next(iter(update.items()))
+                            iteration_count[0] += 1
+                            agent_calls[0] += 1
 
-            # ── Exit alternate screen cleanly before questionary prompt ──
-            console.clear()
+                            # Track node transitions
+                            if last_node[0] and last_node[0] != node_name:
+                                prev_node[0] = last_node[0]
+
+                            last_node[0] = node_name
+
+                            # Extract final response if this is the final_response node
+                            if node_name == "final_response":
+                                if node_data.get("final_response"):
+                                    final_answer[0] = node_data["final_response"]
+
+                            # Capture tool call events for timeline
+                            if "tool_results" in node_data and node_data["tool_results"]:
+                                latest_tool = node_data["tool_results"][-1]
+                                t_name = latest_tool.get("tool", "unknown")
+                                success = latest_tool.get("success", False)
+                                status_icon = "✓" if success else "✗"
+                                timeline_events.append(
+                                    f"[{_ts()}] {status_icon} {t_name}"
+                                )
+
+                            live.update(_generate_renderable())
+
+                        # Mark final node completed
+                        if last_node[0]:
+                            timeline_events.append(f"[{_ts()}] ✓ Graph execution complete")
+
+                        try:
+                            repo.save_task_metadata(task_id, user_task, "done")
+                        except Exception as e:
+                            logger.warning(f"Failed to log task success: {e}")
+
+                    except Exception as exc:
+                        timeline_events.append(f"[{_ts()}] ✗ Execution error: {exc}")
+                        try:
+                            repo.save_task_metadata(task_id, user_task, "failed")
+                        except Exception as e:
+                            logger.warning(f"Failed to log task failure: {e}")
+                        live.update(_generate_renderable())
+                        raise exc
+
+                # ── Exit alternate screen cleanly before questionary prompt ──
+                console.clear()
 
         finally:
             stop_clock.set()

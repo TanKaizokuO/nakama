@@ -93,31 +93,33 @@ class PlanMode(BaseMode):
                 if user_msg.lower() in ("exit", "back"):
                     break
 
-                console.print("\n[bold yellow]nakama_kun Planner:[/bold yellow]")
-                console.print(
-                    f"[bold dim]Model: "
-                    f"{self._chat_service.provider.settings.openrouter_model}"
-                    f"[/bold dim]\n"
-                )
-                console.print("[italic dim]Planning...[/italic dim]")
+                from nakama_kun.utils.telemetry import request_context
+                with request_context(user_msg, session_id=conversation_id, workflow="planner_workflow"):
+                    console.print("\n[bold yellow]nakama_kun Planner:[/bold yellow]")
+                    console.print(
+                        f"[bold dim]Model: "
+                        f"{self._chat_service.provider.settings.openrouter_model}"
+                        f"[/bold dim]\n"
+                    )
+                    console.print("[italic dim]Thinking...[/italic dim]")
 
-                plan, raw_text = await self._planner_service.plan(user_msg)
+                    plan, raw_text = await self._planner_service.plan(user_msg)
 
-                if plan is not None:
-                    self._render_plan(plan)
-                else:
-                    self._render_unstructured(raw_text)
+                    if plan is not None:
+                        self._render_plan(plan)
+                    else:
+                        self._render_unstructured(raw_text)
 
-                console.print()
+                    console.print()
 
-                if conversation_id:
-                    try:
-                        if len(self._planner_service.history) >= 2:
-                            repo.add_message(conversation_id, self._planner_service.history[-2])
-                            repo.add_message(conversation_id, self._planner_service.history[-1])
-                    except Exception as e:
-                        from loguru import logger
-                        logger.warning(f"Failed to save messages to database: {e}")
+                    if conversation_id:
+                        try:
+                            if len(self._planner_service.history) >= 2:
+                                repo.add_message(conversation_id, self._planner_service.history[-2])
+                                repo.add_message(conversation_id, self._planner_service.history[-1])
+                        except Exception as e:
+                            from loguru import logger
+                            logger.warning(f"Failed to save messages to database: {e}")
 
             except APIKeyNotFoundError:
                 console.print("\n[bold red]API key not found.[/bold red]\n")

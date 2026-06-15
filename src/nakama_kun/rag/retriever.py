@@ -461,7 +461,9 @@ class Retriever:
                 self._record_analytics(query, start_time, [], [])
                 return []
 
+            rerank_start = time.perf_counter()
             reranked = self.reranker.rerank(query, candidates)
+            self.last_reranker_latency_ms = (time.perf_counter() - rerank_start) * 1000.0
             
             boosted = []
             for chunk, score in reranked:
@@ -622,7 +624,9 @@ class Retriever:
                 self._record_analytics(query, start_time, [], [])
                 return []
 
+            rerank_start = time.perf_counter()
             reranked = self.reranker.rerank(query, filtered_candidates)
+            self.last_reranker_latency_ms = (time.perf_counter() - rerank_start) * 1000.0
             
             boosted = []
             for chunk, score in reranked:
@@ -689,12 +693,15 @@ class Retriever:
         latency_ms = (time.perf_counter() - start_time) * 1000.0
         
         res_list = []
+        retrieved_files = []
         for r in final_results:
             res_list.append({
                 "path": r.source_path,
                 "type": r.source_type,
                 "score": r.score,
             })
+            if r.source_path and not r.source_path.startswith("memory://"):
+                retrieved_files.append(r.source_path)
             
         analytics = RetrievalAnalytics(
             query=query,
@@ -705,6 +712,40 @@ class Retriever:
         )
         self.analytics_history.append(analytics)
         
+        try:
+            from nakama_kun.utils.telemetry import TelemetryCollector
+            from nakama_kun.utils.telemetry_events import RAGCompleted
+            
+            embedding_latency_ms = getattr(self.vector_store, "last_embedding_latency_ms", 0.0)
+            vector_search_latency_ms = getattr(self.vector_store, "last_search_latency_ms", 0.0)
+            reranker_latency_ms = getattr(self, "last_reranker_latency_ms", 0.0)
+            
+            # Measure context assembly latency
+            assembly_start = time.perf_counter()
+            workspace = str(self.vector_store.db_path).split("/.rag")[0]
+            assembler = ContextAssembler(workspace_root=workspace)
+            _ = assembler.assemble(final_results)
+            context_assembly_latency_ms = (time.perf_counter() - assembly_start) * 1000.0
+            
+            # Estimate retrieved tokens (rough estimation: 1 token ≈ 4 chars)
+            retrieved_tokens = sum(len(r.content) // 4 for r in final_results)
+            
+            event = RAGCompleted(
+                query=query,
+                embedding_latency_ms=embedding_latency_ms,
+                vector_search_latency_ms=vector_search_latency_ms,
+                retrieved_chunks=len(raw_candidates),
+                reranker_latency_ms=reranker_latency_ms,
+                after_rerank_chunks=len(final_results),
+                context_assembly_latency_ms=context_assembly_latency_ms,
+                total_latency_ms=latency_ms,
+                retrieved_files=retrieved_files,
+                retrieved_tokens=retrieved_tokens
+            )
+            TelemetryCollector.get_instance().emit(event)
+        except Exception as e:
+            logger.debug(f"Failed to emit RAGCompleted event: {e}")
+
         logger.info(
             f"RAG Retrieval Turn Stats: "
             f"query='{query[:30]}...', "

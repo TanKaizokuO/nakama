@@ -14,6 +14,7 @@ document.addEventListener('DOMContentLoaded', () => {
   setupRAGControls();
   setupWorkspaceExplorer();
   setupMemoryViewer();
+  setupTelemetryDashboard();
   connectWebSocket();
   fetchInitialStatus();
 });
@@ -236,6 +237,8 @@ function setupSidebarNavigation() {
         refreshFilesList();
       } else if (tabId === 'memory') {
         refreshMemoryList();
+      } else if (tabId === 'telemetry') {
+        loadTelemetryMetrics();
       }
     });
   });
@@ -709,4 +712,100 @@ function showToast(message, type = 'normal') {
 function formatTimestamp(timestampStr) {
   const date = new Date(timestampStr);
   return date.toLocaleString();
+}
+
+// ============================================================
+// Telemetry Dashboard
+// ============================================================
+
+let telemetryAutoRefreshTimer = null;
+let telemetryAutoRefreshActive = false;
+
+function setupTelemetryDashboard() {
+  const refreshBtn = document.getElementById('telemetry-refresh-btn');
+  const autoBtn = document.getElementById('telemetry-auto-refresh-btn');
+
+  if (refreshBtn) {
+    refreshBtn.addEventListener('click', () => loadTelemetryMetrics());
+  }
+
+  if (autoBtn) {
+    autoBtn.addEventListener('click', () => {
+      telemetryAutoRefreshActive = !telemetryAutoRefreshActive;
+      if (telemetryAutoRefreshActive) {
+        autoBtn.textContent = '\u23f8 Stop Auto-Refresh';
+        autoBtn.classList.add('active');
+        telemetryAutoRefreshTimer = setInterval(loadTelemetryMetrics, 5000);
+        loadTelemetryMetrics();
+      } else {
+        autoBtn.textContent = '\u25b6 Auto-Refresh (5s)';
+        autoBtn.classList.remove('active');
+        clearInterval(telemetryAutoRefreshTimer);
+        telemetryAutoRefreshTimer = null;
+      }
+    });
+  }
+}
+
+async function loadTelemetryMetrics() {
+  try {
+    const headers = { 'Content-Type': 'application/json' };
+    const tokenInput = document.getElementById('auth-token-input');
+    if (tokenInput && tokenInput.value) headers['X-Auth-Token'] = tokenInput.value;
+
+    const res = await fetch('/api/telemetry/metrics', { headers });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    renderTelemetryMetrics(data);
+  } catch (e) {
+    console.warn('Telemetry fetch failed:', e);
+  }
+}
+
+function renderTelemetryMetrics(data) {
+  const fmtMs = (v) => (v !== undefined && v !== null && v > 0) ? `${v.toFixed(1)}ms` : '\u2014';
+  const fmtPct = (v) => (v !== undefined && v !== null) ? `${v.toFixed(1)}%` : '\u2014';
+  const fmt = (v) => (v !== undefined && v !== null) ? String(v) : '\u2014';
+
+  const setVal = (id, val, color) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = val;
+    if (color) el.style.color = color;
+    else el.style.color = '';
+  };
+
+  setVal('metric-rpm', fmt(data.requests_per_minute));
+  setVal('metric-latency', fmtMs(data.average_latency_ms));
+  setVal('metric-rag-latency', fmtMs(data.average_rag_latency_ms));
+  setVal('metric-tool-latency', fmtMs(data.average_tool_latency_ms));
+
+  const verRate = data.verification_success_rate_pct;
+  setVal('metric-verification', fmtPct(verRate),
+    verRate >= 80 ? '#4ade80' : verRate >= 50 ? '#facc15' : '#f87171');
+
+  const satRate = data.goal_satisfaction_rate_pct;
+  setVal('metric-satisfaction', fmtPct(satRate),
+    satRate >= 80 ? '#4ade80' : satRate >= 50 ? '#facc15' : '#f87171');
+
+  const toolFail = data.tool_failure_rate_pct;
+  setVal('metric-tool-fail', fmtPct(toolFail),
+    toolFail <= 5 ? '#4ade80' : toolFail <= 20 ? '#facc15' : '#f87171');
+
+  setVal('metric-mcp-reconnects', fmt(data.mcp_reconnect_count));
+
+  // Render timeline
+  const timelineEl = document.getElementById('telemetry-timeline');
+  if (!timelineEl) return;
+  if (data.timeline && data.timeline.length > 0) {
+    timelineEl.innerHTML = data.timeline.map(item => `
+      <div class="timeline-event">
+        <span class="timeline-time">${item.time}</span>
+        <span class="timeline-dot"></span>
+        <span class="timeline-label">${item.event}</span>
+      </div>
+    `).join('');
+  } else {
+    timelineEl.innerHTML = '<div class="timeline-empty">No timeline events yet. Run a request to see events appear here.</div>';
+  }
 }

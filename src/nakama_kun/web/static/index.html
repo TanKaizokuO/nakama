@@ -43,6 +43,10 @@
           <span class="nav-icon">⚙️</span>
           <span class="nav-label">RAG & MCP</span>
         </button>
+        <button class="nav-item" data-tab="telemetry" id="nav-telemetry">
+          <span class="nav-icon">📊</span>
+          <span class="nav-label">Telemetry</span>
+        </button>
       </nav>
       
       <div class="sidebar-footer">
@@ -246,6 +250,63 @@
               <div class="mcp-servers-list" id="mcp-servers-list">
                 <!-- Dynamically populated -->
               </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Telemetry Dashboard Section -->
+      <section id="telemetry" class="tab-panel">
+        <div class="panel-content">
+          <div class="panel-header">
+            <h1>Telemetry Dashboard</h1>
+            <div class="header-actions">
+              <button class="action-btn" id="telemetry-refresh-btn">⟳ Refresh</button>
+              <button class="action-btn" id="telemetry-auto-refresh-btn">▶ Auto-Refresh (5s)</button>
+            </div>
+          </div>
+
+          <!-- Metrics Grid -->
+          <div class="telemetry-grid" id="telemetry-grid">
+            <div class="metric-card" id="card-rpm">
+              <div class="metric-label">Requests / Min</div>
+              <div class="metric-value" id="metric-rpm">—</div>
+            </div>
+            <div class="metric-card" id="card-latency">
+              <div class="metric-label">Avg Request Latency</div>
+              <div class="metric-value" id="metric-latency">—</div>
+            </div>
+            <div class="metric-card" id="card-rag-latency">
+              <div class="metric-label">Avg RAG Latency</div>
+              <div class="metric-value" id="metric-rag-latency">—</div>
+            </div>
+            <div class="metric-card" id="card-tool-latency">
+              <div class="metric-label">Avg Tool Latency</div>
+              <div class="metric-value" id="metric-tool-latency">—</div>
+            </div>
+            <div class="metric-card" id="card-verification">
+              <div class="metric-label">Verification Success Rate</div>
+              <div class="metric-value" id="metric-verification">—</div>
+            </div>
+            <div class="metric-card" id="card-satisfaction">
+              <div class="metric-label">Goal Satisfaction Rate</div>
+              <div class="metric-value" id="metric-satisfaction">—</div>
+            </div>
+            <div class="metric-card" id="card-tool-fail">
+              <div class="metric-label">Tool Failure Rate</div>
+              <div class="metric-value" id="metric-tool-fail">—</div>
+            </div>
+            <div class="metric-card" id="card-mcp-reconnects">
+              <div class="metric-label">MCP Reconnects</div>
+              <div class="metric-value" id="metric-mcp-reconnects">—</div>
+            </div>
+          </div>
+
+          <!-- Timeline -->
+          <div class="card telemetry-timeline-card" style="margin-top: 24px;">
+            <div class="sidebar-header-sm">Request Timeline</div>
+            <div class="telemetry-timeline" id="telemetry-timeline">
+              <div class="timeline-empty">No timeline events yet. Run a request to see events appear here.</div>
             </div>
           </div>
         </div>

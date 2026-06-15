@@ -1,3 +1,7 @@
+from __future__ import annotations
+
+import time
+
 from nakama_kun.ai.models.message import Message
 from nakama_kun.ai.models.plan import Plan, parse_plan
 from nakama_kun.ai.prompts.system_prompt import PLANNER_SYSTEM_PROMPT
@@ -42,6 +46,15 @@ class PlannerService:
         # Assemble full prompt history
         messages = [system_msg, *self.history, user_msg]
 
+        # Emit PlannerStarted telemetry
+        planner_start = time.perf_counter()
+        try:
+            from nakama_kun.utils.telemetry import TelemetryCollector
+            from nakama_kun.utils.telemetry_events import PlannerStarted
+            TelemetryCollector.get_instance().emit(PlannerStarted(goal=prompt))
+        except Exception:
+            pass
+
         # Call the underlying LLM provider
         response = await self._chat_service.provider.generate(messages)
 
@@ -52,4 +65,34 @@ class PlannerService:
         raw_text = response.content or ""
         plan = parse_plan(raw_text)
 
+        # Emit PlannerCompleted telemetry
+        try:
+            from nakama_kun.utils.telemetry import TelemetryCollector
+            from nakama_kun.utils.telemetry_events import PlannerCompleted, PlannerStarted
+            planner_latency_ms = (time.perf_counter() - planner_start) * 1000.0
+
+            # Extract plan details for PlannerStarted enrichment
+            if plan is not None:
+                steps = plan.ordered_steps or []
+                estimated_files = len(plan.targets or [])
+                estimated_tools = len(steps)
+                complexity = min(10, estimated_tools + estimated_files)
+                # Re-emit PlannerStarted with enriched details
+                TelemetryCollector.get_instance().emit(PlannerStarted(
+                    goal=prompt,
+                    generated_steps=steps,
+                    complexity_score=complexity,
+                    estimated_files_affected=estimated_files,
+                    estimated_tool_calls=estimated_tools,
+                ))
+            TelemetryCollector.get_instance().emit(PlannerCompleted(
+                goal=prompt,
+                success=plan is not None,
+            ))
+            # Track planning latency for metrics
+            TelemetryCollector.get_instance().planning_latencies.append(planner_latency_ms)
+        except Exception:
+            pass
+
         return plan, raw_text
+

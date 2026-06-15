@@ -87,47 +87,49 @@ class AskMode(BaseMode):
                 if user_msg.lower() == "exit":
                     break
 
-                # Update system prompt with fresh workspace context
-                from nakama_kun.ai.prompts.system_prompt import ASK_SYSTEM_PROMPT
-                from nakama_kun.rag import get_retriever
-                from nakama_kun.workspace.context import WorkspaceContextBuilder
-                try:
-                    workspace_context = WorkspaceContextBuilder().build_summary()
-                    system_prompt = f"{ASK_SYSTEM_PROMPT}\n\n{workspace_context}"
-
-                    # Retrieve matching codebase chunks
-                    retriever = get_retriever()
-                    if retriever is not None:
-                        rag_context = retriever.retrieve_formatted_context(user_msg)
-                        if rag_context:
-                            system_prompt += f"\n\n{rag_context}"
-
-                    self._chat_service.system_prompt = system_prompt
-                except Exception:
-                    self._chat_service.system_prompt = ASK_SYSTEM_PROMPT
-
-                console.print("\n[bold magenta]nakama_kun:[/bold magenta]")
-                console.print(
-                    f"[bold dim]Model: {self._chat_service.provider.settings.openrouter_model}[/bold dim]\n"
-                )
-                console.print("[italic dim]Thinking...[/italic dim]")
-
-                response_text = ""
-                with Live(Markdown(""), auto_refresh=False) as live:
-                    async for token in self._chat_service.chat_stream(user_msg):
-                        response_text += token
-                        live.update(Markdown(response_text))
-                        live.refresh()
-                console.print()  # Print final newline after stream completes
-
-                if conversation_id:
+                from nakama_kun.utils.telemetry import request_context
+                with request_context(user_msg, session_id=conversation_id, workflow="rag_chat"):
+                    # Update system prompt with fresh workspace context
+                    from nakama_kun.ai.prompts.system_prompt import ASK_SYSTEM_PROMPT
+                    from nakama_kun.rag import get_retriever
+                    from nakama_kun.workspace.context import WorkspaceContextBuilder
                     try:
-                        if len(self._chat_service.history) >= 2:
-                            repo.add_message(conversation_id, self._chat_service.history[-2])
-                            repo.add_message(conversation_id, self._chat_service.history[-1])
-                    except Exception as e:
-                        from loguru import logger
-                        logger.warning(f"Failed to save messages to database: {e}")
+                        workspace_context = WorkspaceContextBuilder().build_summary()
+                        system_prompt = f"{ASK_SYSTEM_PROMPT}\n\n{workspace_context}"
+
+                        # Retrieve matching codebase chunks
+                        retriever = get_retriever()
+                        if retriever is not None:
+                            rag_context = retriever.retrieve_formatted_context(user_msg)
+                            if rag_context:
+                                system_prompt += f"\n\n{rag_context}"
+
+                        self._chat_service.system_prompt = system_prompt
+                    except Exception:
+                        self._chat_service.system_prompt = ASK_SYSTEM_PROMPT
+
+                    console.print("\n[bold magenta]nakama_kun:[/bold magenta]")
+                    console.print(
+                        f"[bold dim]Model: {self._chat_service.provider.settings.openrouter_model}[/bold dim]\n"
+                    )
+                    console.print("[italic dim]Thinking...[/italic dim]")
+
+                    response_text = ""
+                    with Live(Markdown(""), auto_refresh=False) as live:
+                        async for token in self._chat_service.chat_stream(user_msg):
+                            response_text += token
+                            live.update(Markdown(response_text))
+                            live.refresh()
+                    console.print()  # Print final newline after stream completes
+
+                    if conversation_id:
+                        try:
+                            if len(self._chat_service.history) >= 2:
+                                repo.add_message(conversation_id, self._chat_service.history[-2])
+                                repo.add_message(conversation_id, self._chat_service.history[-1])
+                        except Exception as e:
+                            from loguru import logger
+                            logger.warning(f"Failed to save messages to database: {e}")
 
             except APIKeyNotFoundError:
                 console.print("\n[bold red]OpenAI API key not found.[/bold red]\n")

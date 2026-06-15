@@ -254,6 +254,24 @@ class AgentMode(BaseMode):
         task_id = str(uuid.uuid4())
         repo = get_memory_repository()
 
+        req_id = task_id[:6]
+        token_req = request_id_ctx.set(req_id)
+        token_sess = session_id_ctx.set(task_id)
+        start_time_val = time.time()
+        token_start = request_start_time_ctx.set(start_time_val)
+
+        from nakama_kun.utils.telemetry_events import RequestStarted, TaskClassified, WorkflowSelected
+        from nakama_kun.orchestration.task_classifier import TaskClassifier
+        
+        telemetry = TelemetryCollector.get_instance()
+        telemetry.reset_for_request(req_id, start_time_val)
+        telemetry.emit(RequestStarted(request_id=req_id, session_id=task_id, timestamp=start_time_val, query=user_task))
+        
+        classifier = TaskClassifier()
+        task_type, confidence, reason = classifier.classify(user_task)
+        telemetry.emit(TaskClassified(query=user_task, predicted_type=task_type.value, confidence=confidence, alternatives=getattr(classifier, "_last_scores", {})))
+        telemetry.emit(WorkflowSelected(selected="agent_execution", reason=reason, skipped=["rag_chat", "planner_workflow"]))
+
         try:
             repo.save_task_metadata(task_id, user_task, "running")
         except Exception as e:
@@ -694,6 +712,15 @@ class AgentMode(BaseMode):
                 console.clear()
 
         finally:
+            from nakama_kun.utils.telemetry import request_id_ctx, session_id_ctx, request_start_time_ctx
+            from nakama_kun.utils.telemetry_events import RequestCompleted
+            elapsed = time.time() - start_time_val
+            telemetry.emit(RequestCompleted(request_id=req_id, total_latency_s=elapsed, workflow="agent_execution", success=telemetry.request_success))
+            
+            request_id_ctx.reset(token_req)
+            session_id_ctx.reset(token_sess)
+            request_start_time_ctx.reset(token_start)
+
             stop_clock.set()
             clock_task.cancel()
             try:

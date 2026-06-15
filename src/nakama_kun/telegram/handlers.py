@@ -137,60 +137,63 @@ async def _run_ask_logic(
         parse_mode="Markdown",
     )
 
-    try:
-        from nakama_kun.ai.config import AISettings
-        from nakama_kun.ai.prompts.system_prompt import ASK_SYSTEM_PROMPT
-        from nakama_kun.ai.providers.openrouter_provider import OpenRouterProvider
-        from nakama_kun.ai.services.chat_service import ChatService
-        from nakama_kun.memory import get_memory_repository
-        from nakama_kun.workspace.context import WorkspaceContextBuilder
-
-        ai_settings = AISettings()
-        provider = OpenRouterProvider(ai_settings)
-        chat_service = ChatService(provider)
-
-        repo = get_memory_repository()
-        pref_key = f"telegram_conv_ask_{chat_id}"
-        conversation_id = None
+    from nakama_kun.utils.telemetry import request_context
+    with request_context(question, session_id=f"telegram_{chat_id}", workflow="rag_chat"):
         try:
-            conversation_id = repo.get_preference(pref_key)
-            if not conversation_id:
-                conversation_id = repo.create_conversation(
-                    f"Telegram Ask Chat {chat_id}", "telegram_ask"
-                )
-                repo.save_preference(pref_key, conversation_id)
-            chat_service.history = repo.get_messages(conversation_id)
-        except Exception as e:
-            logger.warning(f"Failed to load Telegram memory: {e}")
+            from nakama_kun.ai.config import AISettings
+            from nakama_kun.ai.prompts.system_prompt import ASK_SYSTEM_PROMPT
+            from nakama_kun.ai.providers.openrouter_provider import OpenRouterProvider
+            from nakama_kun.ai.services.chat_service import ChatService
+            from nakama_kun.memory import get_memory_repository
+            from nakama_kun.workspace.context import WorkspaceContextBuilder
 
-        try:
-            workspace_context = WorkspaceContextBuilder().build_summary()
-            chat_service.system_prompt = (
-                f"{ASK_SYSTEM_PROMPT}\n\n{workspace_context}"
-            )
-        except Exception:
-            chat_service.system_prompt = ASK_SYSTEM_PROMPT
+            ai_settings = AISettings()
+            provider = OpenRouterProvider(ai_settings)
+            chat_service = ChatService(provider)
 
-        response = await chat_service.chat(question)
-        reply = response.content or "No response from AI."
-
-        if conversation_id:
+            repo = get_memory_repository()
+            pref_key = f"telegram_conv_ask_{chat_id}"
+            conversation_id = None
             try:
-                if len(chat_service.history) >= 2:
-                    repo.add_message(conversation_id, chat_service.history[-2])
-                    repo.add_message(conversation_id, chat_service.history[-1])
+                conversation_id = repo.get_preference(pref_key)
+                if not conversation_id:
+                    conversation_id = repo.create_conversation(
+                        f"Telegram Ask Chat {chat_id}", "telegram_ask"
+                    )
+                    repo.save_preference(pref_key, conversation_id)
+                chat_service.history = repo.get_messages(conversation_id)
             except Exception as e:
-                logger.warning(f"Failed to save Telegram messages: {e}")
+                logger.warning(f"Failed to load Telegram memory: {e}")
 
-        from nakama_kun.telegram.utils import send_response_in_chunks
-        await send_response_in_chunks(
-            bot=context.bot,
-            chat_id=chat_id,
-            text=reply,
-            status_message_id=status_msg.message_id,
-        )
-    except Exception as exc:
-        logger.error(f"Error in ask logic: {exc}")
+            try:
+                workspace_context = WorkspaceContextBuilder().build_summary()
+                chat_service.system_prompt = (
+                    f"{ASK_SYSTEM_PROMPT}\n\n{workspace_context}"
+                )
+            except Exception:
+                chat_service.system_prompt = ASK_SYSTEM_PROMPT
+
+            response = await chat_service.chat(question)
+            reply = response.content or "No response from AI."
+
+            if conversation_id:
+                try:
+                    if len(chat_service.history) >= 2:
+                        repo.add_message(conversation_id, chat_service.history[-2])
+                        repo.add_message(conversation_id, chat_service.history[-1])
+                except Exception as e:
+                    logger.warning(f"Failed to save Telegram messages: {e}")
+
+            from nakama_kun.telegram.utils import send_response_in_chunks
+            await send_response_in_chunks(
+                bot=context.bot,
+                chat_id=chat_id,
+                text=reply,
+                status_message_id=status_msg.message_id,
+            )
+        except Exception as exc:
+            logger.error(f"Error in ask logic: {exc}")
+            raise exc
         try:
             await context.bot.edit_message_text(
                 chat_id=chat_id,
@@ -230,53 +233,56 @@ async def plan_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         parse_mode="Markdown",
     )
 
-    try:
-        from nakama_kun.ai.config import AISettings
-        from nakama_kun.ai.providers.openrouter_provider import OpenRouterProvider
-        from nakama_kun.ai.services.chat_service import ChatService
-        from nakama_kun.ai.services.planner_service import PlannerService
-        from nakama_kun.memory import get_memory_repository
-
-        ai_settings = AISettings()
-        provider = OpenRouterProvider(ai_settings)
-        chat_service = ChatService(provider)
-        planner_service = PlannerService(chat_service)
-
-        repo = get_memory_repository()
-        pref_key = f"telegram_conv_plan_{chat_id}"
-        conversation_id = None
+    from nakama_kun.utils.telemetry import request_context
+    with request_context(goal, session_id=f"telegram_{chat_id}", workflow="planner_workflow"):
         try:
-            conversation_id = repo.get_preference(pref_key)
-            if not conversation_id:
-                conversation_id = repo.create_conversation(
-                    f"Telegram Plan Chat {chat_id}", "telegram_plan"
-                )
-                repo.save_preference(pref_key, conversation_id)
-            planner_service.history = repo.get_messages(conversation_id)
-        except Exception as e:
-            logger.warning(f"Failed to load Telegram memory: {e}")
+            from nakama_kun.ai.config import AISettings
+            from nakama_kun.ai.providers.openrouter_provider import OpenRouterProvider
+            from nakama_kun.ai.services.chat_service import ChatService
+            from nakama_kun.ai.services.planner_service import PlannerService
+            from nakama_kun.memory import get_memory_repository
 
-        plan, raw_text = await planner_service.plan(goal)
+            ai_settings = AISettings()
+            provider = OpenRouterProvider(ai_settings)
+            chat_service = ChatService(provider)
+            planner_service = PlannerService(chat_service)
 
-        if conversation_id:
+            repo = get_memory_repository()
+            pref_key = f"telegram_conv_plan_{chat_id}"
+            conversation_id = None
             try:
-                if len(planner_service.history) >= 2:
-                    repo.add_message(conversation_id, planner_service.history[-2])
-                    repo.add_message(conversation_id, planner_service.history[-1])
+                conversation_id = repo.get_preference(pref_key)
+                if not conversation_id:
+                    conversation_id = repo.create_conversation(
+                        f"Telegram Plan Chat {chat_id}", "telegram_plan"
+                    )
+                    repo.save_preference(pref_key, conversation_id)
+                planner_service.history = repo.get_messages(conversation_id)
             except Exception as e:
-                logger.warning(f"Failed to save Telegram plan messages: {e}")
+                logger.warning(f"Failed to load Telegram memory: {e}")
 
-        reply = format_plan_as_markdown(plan) if plan is not None else raw_text
+            plan, raw_text = await planner_service.plan(goal)
 
-        from nakama_kun.telegram.utils import send_response_in_chunks
-        await send_response_in_chunks(
-            bot=context.bot,
-            chat_id=chat_id,
-            text=reply,
-            status_message_id=status_msg.message_id,
-        )
-    except Exception as exc:
-        logger.error(f"Error in plan logic: {exc}")
+            if conversation_id:
+                try:
+                    if len(planner_service.history) >= 2:
+                        repo.add_message(conversation_id, planner_service.history[-2])
+                        repo.add_message(conversation_id, planner_service.history[-1])
+                except Exception as e:
+                    logger.warning(f"Failed to save Telegram plan messages: {e}")
+
+            reply = format_plan_as_markdown(plan) if plan is not None else raw_text
+
+            from nakama_kun.telegram.utils import send_response_in_chunks
+            await send_response_in_chunks(
+                bot=context.bot,
+                chat_id=chat_id,
+                text=reply,
+                status_message_id=status_msg.message_id,
+            )
+        except Exception as exc:
+            logger.error(f"Error in plan logic: {exc}")
+            raise exc
         try:
             await context.bot.edit_message_text(
                 chat_id=chat_id,
@@ -358,49 +364,53 @@ async def agent_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         parse_mode="Markdown",
     )
 
-    try:
-        from nakama_kun.ai.config import AISettings
-        from nakama_kun.ai.providers.openrouter_provider import OpenRouterProvider
-        from nakama_kun.ai.services.chat_service import ChatService
-        from nakama_kun.modes.agent_mode import AgentMode
-
-        ai_settings = AISettings()
-        provider = OpenRouterProvider(ai_settings)
-        chat_service = ChatService(provider)
-
-        from nakama_kun.safety.models import AutoApprovalProvider
-        agent = AgentMode(chat_service, approval_provider=AutoApprovalProvider(approve=True))
-
-        tool_schemas = agent._registry.all_schemas()
-
-        final_answer = await agent._agent_loop(
-            task, history=[], tool_schemas=tool_schemas
-        )
-
-        reply = final_answer or "Agent completed without a final response."
-
-        from nakama_kun.telegram.utils import send_response_in_chunks
-        await send_response_in_chunks(
-            bot=context.bot,
-            chat_id=chat_id,
-            text=reply,
-            status_message_id=status_msg.message_id,
-        )
-    except Exception as exc:
-        logger.error(f"Error in agent logic: {exc}")
+    from nakama_kun.utils.telemetry import request_context
+    with request_context(task, session_id=f"telegram_{chat_id}", workflow="agent_execution"):
         try:
-            await context.bot.edit_message_text(
-                chat_id=chat_id,
-                message_id=status_msg.message_id,
-                text=f"❌ *Error*: {exc}",
-                parse_mode="Markdown",
+            from nakama_kun.ai.config import AISettings
+            from nakama_kun.ai.providers.openrouter_provider import OpenRouterProvider
+            from nakama_kun.ai.services.chat_service import ChatService
+            from nakama_kun.modes.agent_mode import AgentMode
+
+            ai_settings = AISettings()
+            provider = OpenRouterProvider(ai_settings)
+            chat_service = ChatService(provider)
+
+            from nakama_kun.safety.models import AutoApprovalProvider
+            agent = AgentMode(chat_service, approval_provider=AutoApprovalProvider(approve=True))
+
+            tool_schemas = agent._registry.all_schemas()
+
+            final_answer = await agent._agent_loop(
+                task, history=[], tool_schemas=tool_schemas
             )
-        except Exception:
-            await context.bot.edit_message_text(
+
+            reply = final_answer or "Agent completed without a final response."
+
+            from nakama_kun.telegram.utils import send_response_in_chunks
+            await send_response_in_chunks(
+                bot=context.bot,
                 chat_id=chat_id,
-                message_id=status_msg.message_id,
-                text=f"❌ Error: {exc}",
+                text=reply,
+                status_message_id=status_msg.message_id,
             )
+        except Exception as exc:
+            logger.error(f"Error in agent logic: {exc}")
+            try:
+                await context.bot.edit_message_text(
+                    chat_id=chat_id,
+                    message_id=status_msg.message_id,
+                    text=f"❌ *Error*: {exc}",
+                    parse_mode="Markdown",
+                )
+            except Exception:
+                await context.bot.edit_message_text(
+                    chat_id=chat_id,
+                    message_id=status_msg.message_id,
+                    text=f"❌ Error: {exc}",
+                )
+            raise exc
+
 
 
 

@@ -63,6 +63,13 @@ class PromptRequest(BaseModel):
 # API Endpoints
 # ---------------------------------------------------------------------------
 
+@app.get("/api/telemetry/metrics", dependencies=[Depends(check_auth_token)])
+async def get_telemetry_metrics() -> dict[str, Any]:
+    """Retrieve real-time telemetry metrics for the dashboard."""
+    from nakama_kun.utils.telemetry import TelemetryCollector
+    return TelemetryCollector.get_instance().get_aggregated_metrics()
+
+
 @app.get("/api/status", dependencies=[Depends(check_auth_token)])
 async def get_status() -> dict[str, Any]:
     """Retrieve current service configuration, tool status, and RAG/MCP metadata."""
@@ -300,48 +307,50 @@ async def run_web_ask_flow(websocket: WebSocket, ctx: Any, text: str) -> None:
     from nakama_kun.ai.prompts.system_prompt import ASK_SYSTEM_PROMPT
     from nakama_kun.rag import get_retriever
     from nakama_kun.workspace.context import WorkspaceContextBuilder
+    from nakama_kun.utils.telemetry import request_context
 
     try:
-        # Load memory session or create new one
-        conv_id = None
-        try:
-            latest = ctx.memory_repo.get_latest_conversation("ask")
-            if latest:
-                conv_id = latest["id"]
-                ctx.chat_service.history = ctx.memory_repo.get_messages(conv_id)
-            else:
-                conv_id = ctx.memory_repo.create_conversation("Web Ask Session", "ask")
-        except Exception:
-            pass
-
-        # Build workspace & RAG context
-        try:
-            workspace_context = WorkspaceContextBuilder().build_summary()
-            system_prompt = f"{ASK_SYSTEM_PROMPT}\n\n{workspace_context}"
-            retriever = get_retriever(ctx.workspace_root)
-            if retriever is not None:
-                rag_context = retriever.retrieve_formatted_context(text)
-                if rag_context:
-                    system_prompt += f"\n\n{rag_context}"
-            ctx.chat_service.system_prompt = system_prompt
-        except Exception:
-            ctx.chat_service.system_prompt = ASK_SYSTEM_PROMPT
-
-        response_content = ""
-        async for token in ctx.chat_service.chat_stream(text):
-            response_content += token
-            await websocket.send_json({"type": "token", "content": token})
-
-        # Save to database
-        if conv_id:
+        with request_context(text, session_id="web", workflow="rag_chat"):
+            # Load memory session or create new one
+            conv_id = None
             try:
-                if len(ctx.chat_service.history) >= 2:
-                    ctx.memory_repo.add_message(conv_id, ctx.chat_service.history[-2])
-                    ctx.memory_repo.add_message(conv_id, ctx.chat_service.history[-1])
+                latest = ctx.memory_repo.get_latest_conversation("ask")
+                if latest:
+                    conv_id = latest["id"]
+                    ctx.chat_service.history = ctx.memory_repo.get_messages(conv_id)
+                else:
+                    conv_id = ctx.memory_repo.create_conversation("Web Ask Session", "ask")
             except Exception:
                 pass
 
-        await websocket.send_json({"type": "done", "final_response": response_content})
+            # Build workspace & RAG context
+            try:
+                workspace_context = WorkspaceContextBuilder().build_summary()
+                system_prompt = f"{ASK_SYSTEM_PROMPT}\n\n{workspace_context}"
+                retriever = get_retriever(ctx.workspace_root)
+                if retriever is not None:
+                    rag_context = retriever.retrieve_formatted_context(text)
+                    if rag_context:
+                        system_prompt += f"\n\n{rag_context}"
+                ctx.chat_service.system_prompt = system_prompt
+            except Exception:
+                ctx.chat_service.system_prompt = ASK_SYSTEM_PROMPT
+
+            response_content = ""
+            async for token in ctx.chat_service.chat_stream(text):
+                response_content += token
+                await websocket.send_json({"type": "token", "content": token})
+
+            # Save to database
+            if conv_id:
+                try:
+                    if len(ctx.chat_service.history) >= 2:
+                        ctx.memory_repo.add_message(conv_id, ctx.chat_service.history[-2])
+                        ctx.memory_repo.add_message(conv_id, ctx.chat_service.history[-1])
+                except Exception:
+                    pass
+
+            await websocket.send_json({"type": "done", "final_response": response_content})
 
     except Exception as e:
         await websocket.send_json({"type": "error", "message": f"Ask flow error: {e}"})
@@ -349,42 +358,44 @@ async def run_web_ask_flow(websocket: WebSocket, ctx: Any, text: str) -> None:
 
 async def run_web_plan_flow(websocket: WebSocket, ctx: Any, text: str) -> None:
     """Run Plan Mode and return structured details."""
+    from nakama_kun.utils.telemetry import request_context
     try:
-        conv_id = None
-        try:
-            latest = ctx.memory_repo.get_latest_conversation("plan")
-            if latest:
-                conv_id = latest["id"]
-                ctx.planner_service.history = ctx.memory_repo.get_messages(conv_id)
-            else:
-                conv_id = ctx.memory_repo.create_conversation("Web Plan Session", "plan")
-        except Exception:
-            pass
-
-        await websocket.send_json({"type": "agent_node", "node": "planning", "status": "running"})
-        plan, raw_text = await ctx.planner_service.plan(text)
-        
-        # Save to database
-        if conv_id:
+        with request_context(text, session_id="web", workflow="planner_workflow"):
+            conv_id = None
             try:
-                if len(ctx.planner_service.history) >= 2:
-                    ctx.memory_repo.add_message(conv_id, ctx.planner_service.history[-2])
-                    ctx.memory_repo.add_message(conv_id, ctx.planner_service.history[-1])
+                latest = ctx.memory_repo.get_latest_conversation("plan")
+                if latest:
+                    conv_id = latest["id"]
+                    ctx.planner_service.history = ctx.memory_repo.get_messages(conv_id)
+                else:
+                    conv_id = ctx.memory_repo.create_conversation("Web Plan Session", "plan")
             except Exception:
                 pass
 
-        payload = {
-            "type": "plan",
-            "raw_text": raw_text,
-            "goal_summary": plan.goal_summary if plan else None,
-            "targets": plan.targets if plan else [],
-            "assumptions": plan.assumptions if plan else [],
-            "ordered_steps": plan.ordered_steps if plan else [],
-            "risks": plan.risks if plan else [],
-            "validation_checklist": plan.validation_checklist if plan else [],
-        }
-        await websocket.send_json(payload)
-        await websocket.send_json({"type": "agent_node", "node": "planning", "status": "completed"})
+            await websocket.send_json({"type": "agent_node", "node": "planning", "status": "running"})
+            plan, raw_text = await ctx.planner_service.plan(text)
+            
+            # Save to database
+            if conv_id:
+                try:
+                    if len(ctx.planner_service.history) >= 2:
+                        ctx.memory_repo.add_message(conv_id, ctx.planner_service.history[-2])
+                        ctx.memory_repo.add_message(conv_id, ctx.planner_service.history[-1])
+                except Exception:
+                    pass
+
+            payload = {
+                "type": "plan",
+                "raw_text": raw_text,
+                "goal_summary": plan.goal_summary if plan else None,
+                "targets": plan.targets if plan else [],
+                "assumptions": plan.assumptions if plan else [],
+                "ordered_steps": plan.ordered_steps if plan else [],
+                "risks": plan.risks if plan else [],
+                "validation_checklist": plan.validation_checklist if plan else [],
+            }
+            await websocket.send_json(payload)
+            await websocket.send_json({"type": "agent_node", "node": "planning", "status": "completed"})
 
     except Exception as e:
         await websocket.send_json({"type": "error", "message": f"Planning flow error: {e}"})
@@ -396,7 +407,7 @@ async def run_web_agent_flow(websocket: WebSocket, ctx: Any, text: str) -> None:
 
     from nakama_kun.mcp.manager import MCPManager
     from nakama_kun.rag import get_retriever
-    from nakama_kun.utils.telemetry import TelemetryCollector
+    from nakama_kun.utils.telemetry import TelemetryCollector, request_context
     from nakama_kun.web.service_wiring import broadcast_message
 
     task_id = str(uuid.uuid4())
@@ -413,101 +424,102 @@ async def run_web_agent_flow(websocket: WebSocket, ctx: Any, text: str) -> None:
     mcp_manager = MCPManager(workspace_root=ctx.workspace_root, approval_provider=ctx.approval_provider)
     
     try:
-        # Load MCP tools
-        await mcp_manager.connect_all()
-        mcp_tools = await mcp_manager.get_tools()
-        new_mcp_tools = [t for t in mcp_tools if not ctx.tool_registry.has(t.name)]
-        for t in new_mcp_tools:
-            ctx.tool_registry.register(t)
+        with request_context(text, session_id=f"web_agent_{task_id}", workflow="agent_execution"):
+            # Load MCP tools
+            await mcp_manager.connect_all()
+            mcp_tools = await mcp_manager.get_tools()
+            new_mcp_tools = [t for t in mcp_tools if not ctx.tool_registry.has(t.name)]
+            for t in new_mcp_tools:
+                ctx.tool_registry.register(t)
 
-        # Build graph
-        graph = build_agent_graph(
-            chat_service=ctx.chat_service,
-            planner_service=ctx.planner_service,
-            tool_registry=ctx.tool_registry,
-            tool_router=ctx.tool_router,
-        ).compile()
+            # Build graph
+            graph = build_agent_graph(
+                chat_service=ctx.chat_service,
+                planner_service=ctx.planner_service,
+                tool_registry=ctx.tool_registry,
+                tool_router=ctx.tool_router,
+            ).compile()
 
-        config = {"configurable": {"thread_id": task_id}}
+            config = {"configurable": {"thread_id": task_id}}
 
-        initial_messages = []
-        retriever = get_retriever(ctx.workspace_root)
-        if retriever is not None:
-            rag_context = retriever.retrieve_formatted_context(text)
-            if rag_context:
-                initial_messages.append(Message(role="system", content=rag_context))
+            initial_messages = []
+            retriever = get_retriever(ctx.workspace_root)
+            if retriever is not None:
+                rag_context = retriever.retrieve_formatted_context(text)
+                if rag_context:
+                    initial_messages.append(Message(role="system", content=rag_context))
 
-        initial_state = {
-            "goal": text,
-            "plan": None,
-            "required_artifacts": [],
-            "created_artifacts": [],
-            "missing_artifacts": [],
-            "research_budget_remaining": RESEARCH_THRESHOLD,
-            "delivery_mode": False,
-            "retry_memory": {
-                "completed_actions": [],
-                "failed_actions": [],
-                "failed_validations": [],
-                "reviewer_feedback": [],
-                "failed_attempt_signatures": [],
-            },
-            "messages": initial_messages,
-            "tool_results": [],
-            "reviewer_feedback": None,
-            "retry_count": 0,
-            "final_response": None,
-            "status": "planning",
-            "active_agent": "",
-            "agent_outputs": {},
-            "agent_metrics": {},
-            "retrieval_package": None,
-            "test_report": None,
-            "security_report": None,
-            "agent_messages": [],
-            "delegations": [],
-            "supervisor_telemetry": {
-                "agent_utilization": {},
-                "task_latency": [],
-                "delegation_history": [],
-                "failure_rates": {},
-            },
-        }
+            initial_state = {
+                "goal": text,
+                "plan": None,
+                "required_artifacts": [],
+                "created_artifacts": [],
+                "missing_artifacts": [],
+                "research_budget_remaining": RESEARCH_THRESHOLD,
+                "delivery_mode": False,
+                "retry_memory": {
+                    "completed_actions": [],
+                    "failed_actions": [],
+                    "failed_validations": [],
+                    "reviewer_feedback": [],
+                    "failed_attempt_signatures": [],
+                },
+                "messages": initial_messages,
+                "tool_results": [],
+                "reviewer_feedback": None,
+                "retry_count": 0,
+                "final_response": None,
+                "status": "planning",
+                "active_agent": "",
+                "agent_outputs": {},
+                "agent_metrics": {},
+                "retrieval_package": None,
+                "test_report": None,
+                "security_report": None,
+                "agent_messages": [],
+                "delegations": [],
+                "supervisor_telemetry": {
+                    "agent_utilization": {},
+                    "task_latency": [],
+                    "delegation_history": [],
+                    "failure_rates": {},
+                },
+            }
 
-        # Keep socket posted on each step of the LangGraph execution
-        last_node = None
-        async for update in graph.astream(initial_state, config=config, stream_mode="updates"):
-            # Format update: e.g. {"node_name": state_changes}
-            node_name = list(update.keys())[0]
-            node_data = list(update.values())[0]
-            
-            if last_node and last_node != node_name:
-                await websocket.send_json({"type": "agent_node", "node": last_node, "status": "completed"})
+            # Keep socket posted on each step of the LangGraph execution
+            last_node = None
+            async for update in graph.astream(initial_state, config=config, stream_mode="updates"):
+                # Format update: e.g. {"node_name": state_changes}
+                node_name = list(update.keys())[0]
+                node_data = list(update.values())[0]
                 
-            last_node = node_name
-            await websocket.send_json({"type": "agent_node", "node": node_name, "status": "running"})
+                if last_node and last_node != node_name:
+                    await websocket.send_json({"type": "agent_node", "node": last_node, "status": "completed"})
+                    
+                last_node = node_name
+                await websocket.send_json({"type": "agent_node", "node": node_name, "status": "running"})
+                
+                # Send latest logs or tool call results
+                if "tool_results" in node_data and node_data["tool_results"]:
+                    latest_tool = node_data["tool_results"][-1]
+                    await websocket.send_json({
+                        "type": "agent_log",
+                        "log": f"🔧 Executed tool: {latest_tool.get('tool')} | Success: {latest_tool.get('success')}"
+                    })
+
+            # Completed graph loop
+            if last_node:
+                await websocket.send_json({"type": "agent_node", "node": last_node, "status": "completed"})
+
+            # Retrieve final response from memory/state
+            # Since state values accumulate, we read from memory repo
+            final_state = await graph.ainvoke(initial_state, config=config)
+            final_answer = final_state.get("final_response") or "Task completed."
             
-            # Send latest logs or tool call results
-            if "tool_results" in node_data and node_data["tool_results"]:
-                latest_tool = node_data["tool_results"][-1]
-                await websocket.send_json({
-                    "type": "agent_log",
-                    "log": f"🔧 Executed tool: {latest_tool.get('tool')} | Success: {latest_tool.get('success')}"
-                })
+            with contextlib.suppress(Exception):
+                ctx.memory_repo.save_task_metadata(task_id, text, "done")
 
-        # Completed graph loop
-        if last_node:
-            await websocket.send_json({"type": "agent_node", "node": last_node, "status": "completed"})
-
-        # Retrieve final response from memory/state
-        # Since state values accumulate, we read from memory repo
-        final_state = await graph.ainvoke(initial_state, config=config)
-        final_answer = final_state.get("final_response") or "Task completed."
-        
-        with contextlib.suppress(Exception):
-            ctx.memory_repo.save_task_metadata(task_id, text, "done")
-
-        await websocket.send_json({"type": "done", "final_response": final_answer})
+            await websocket.send_json({"type": "done", "final_response": final_answer})
 
     except Exception as e:
         with contextlib.suppress(Exception):

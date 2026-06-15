@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import contextvars
+import json
 import os
 import re
 import time
@@ -9,6 +12,100 @@ from pathlib import Path
 from typing import Any
 
 from loguru import logger
+
+# Central request tracing context variables
+request_id_ctx: contextvars.ContextVar[str | None] = contextvars.ContextVar("request_id", default=None)
+session_id_ctx: contextvars.ContextVar[str | None] = contextvars.ContextVar("session_id", default=None)
+request_start_time_ctx: contextvars.ContextVar[float | None] = contextvars.ContextVar("request_start_time", default=None)
+
+
+def patch_record(record: dict[str, Any]) -> None:
+    """Loguru patcher to dynamically inject the request ID prefix [REQ:xxxxxx]."""
+    req_id = request_id_ctx.get()
+    if req_id:
+        prefix = f"[REQ:{req_id}]"
+        msg = record["message"]
+        if not msg.startswith(prefix):
+            record["message"] = f"{prefix} {msg}"
+
+
+# Configure loguru patcher globally
+logger.configure(patcher=patch_record)
+
+
+@contextlib.contextmanager
+def request_context(query: str, session_id: str | None = None, workflow: str = "general"):
+    """Context manager to scope a user request, auto-generate tracing IDs, and emit lifecycle events."""
+    import uuid
+    from nakama_kun.utils.telemetry_events import RequestStarted, RequestCompleted, TaskClassified, WorkflowSelected
+    from nakama_kun.orchestration.task_classifier import TaskClassifier
+
+    req_id = uuid.uuid4().hex[:6]
+    start_time = time.time()
+
+    token_req = request_id_ctx.set(req_id)
+    token_sess = session_id_ctx.set(session_id)
+    token_start = request_start_time_ctx.set(start_time)
+
+    collector = TelemetryCollector.get_instance()
+    collector.reset_for_request(req_id, start_time)
+
+    # 1. Emit RequestStarted
+    collector.emit(RequestStarted(
+        request_id=req_id,
+        session_id=session_id,
+        timestamp=start_time,
+        query=query
+    ))
+
+    # 2. Run classification
+    classifier = TaskClassifier()
+    task_type, confidence, reason = classifier.classify(query)
+
+    # 3. Emit TaskClassified
+    collector.emit(TaskClassified(
+        query=query,
+        predicted_type=task_type.value,
+        confidence=confidence,
+        alternatives=getattr(classifier, "_last_scores", {}),
+        fallback_occurred=(confidence == 0.5 and "defaulted" in reason)
+    ))
+
+    # 4. Emit WorkflowSelected
+    # Auto-resolve workflow mapping based on workflow name or class name
+    skipped_list = ["rag_chat", "planner_workflow", "agent_execution"]
+    if workflow in skipped_list:
+        skipped_list.remove(workflow)
+    
+    collector.emit(WorkflowSelected(
+        selected=workflow,
+        reason=reason,
+        skipped=skipped_list
+    ))
+
+    try:
+        yield req_id
+        # Emit RequestCompleted
+        elapsed = time.time() - start_time
+        collector.emit(RequestCompleted(
+            request_id=req_id,
+            total_latency_s=elapsed,
+            workflow=workflow,
+            success=collector.request_success
+        ))
+    except Exception as exc:
+        elapsed = time.time() - start_time
+        collector.emit(RequestCompleted(
+            request_id=req_id,
+            total_latency_s=elapsed,
+            workflow=workflow,
+            success=False
+        ))
+        raise exc
+    finally:
+        request_id_ctx.reset(token_req)
+        session_id_ctx.reset(token_sess)
+        request_start_time_ctx.reset(token_start)
 
 
 def count_workspace_files(root: str) -> int:
@@ -97,6 +194,25 @@ class TelemetryCollector:
         # Callback for websocket broadcasting (coroutine function)
         self.broadcast_callback: Any = None
 
+        # --- Aggregated Observability Metrics ---
+        self.request_start_time: float | None = None
+        self.timeline_data: list[tuple[int, str]] = []
+        self.request_success: bool = True
+        
+        self.request_latencies: list[float] = []
+        self.rag_latencies: list[float] = []
+        self.tool_latencies: list[float] = []
+        self.planning_latencies: list[float] = []
+        
+        self.verification_runs: list[bool] = []
+        self.goal_satisfaction_runs: list[bool] = []
+        self.tool_runs: list[bool] = []
+        self.request_timestamps: list[float] = []
+        
+        self.mcp_reconnect_count: int = 0
+        self.mcp_reconnects: int = 0
+        self._json_log_lock = threading.Lock()
+
     def reset(self, thread_id: str, workspace_root: str | None = None) -> None:
         """Reset the collector state for a new session/thread."""
         with self._lock:
@@ -133,7 +249,413 @@ class TelemetryCollector:
             self.fs_aggregated_events.clear()
             self._fs_op_buffer.clear()
 
+        self.reset_for_request(thread_id, time.time())
         self._trigger_broadcast()
+
+    def reset_for_request(self, request_id: str, start_time: float) -> None:
+        """Reset the request-specific metrics for tracking timeline and latency."""
+        with self._lock:
+            self.thread_id = request_id
+            self.request_start_time = start_time
+            self.timeline_data = []
+            self.request_success = True
+            
+            # Reset DAG states
+            for node in self.dag_states:
+                self.dag_states[node] = "PENDING"
+            self.completed_nodes.clear()
+            self.pending_nodes.clear()
+
+    def emit(self, event: Any) -> None:
+        """Central Telemetry Event Bus emitter."""
+        event_name = event.__class__.__name__
+        timestamp = time.time()
+        req_id = request_id_ctx.get() or self.thread_id or "N/A"
+        
+        # 1. Update internal state, timeline, and metrics aggregation
+        self._update_metrics_and_timeline(event, timestamp)
+        
+        # 2. Human-readable logging
+        self._log_human_readable(event)
+        
+        # 3. Structured JSON Logging
+        self._log_structured_json(event, event_name, req_id, timestamp)
+
+        self._trigger_broadcast()
+
+    def add_timeline_event(self, event_name: str) -> None:
+        """Add a timeline event with relative elapsed time formatted as MM:SS."""
+        if not self.request_start_time:
+            return
+        if any(item[1] == event_name for item in self.timeline_data):
+            return
+        elapsed = int(time.time() - self.request_start_time)
+        self.timeline_data.append((elapsed, event_name))
+
+    def _update_metrics_and_timeline(self, event: Any, timestamp: float) -> None:
+        from nakama_kun.utils.telemetry_events import (
+            RequestStarted, RequestCompleted, TaskClassified, RAGCompleted,
+            ToolCompleted, VerificationStarted, VerificationCompleted, MCPReconnect
+        )
+
+        if isinstance(event, RequestStarted):
+            self.request_start_time = timestamp
+            self.timeline_data = []
+            self.add_timeline_event("Classify Task")
+        elif isinstance(event, TaskClassified):
+            self.add_timeline_event("Retrieve Context")
+        elif isinstance(event, RAGCompleted):
+            self.rag_latencies.append(event.total_latency_ms)
+            self.add_timeline_event("Retrieve Context")
+        elif isinstance(event, ToolCompleted):
+            self.tool_latencies.append(event.latency_ms)
+            self.tool_runs.append(event.status == "success")
+            
+            # Determine read vs write for timeline
+            t_name = event.tool.lower()
+            is_write = (
+                t_name in ("write_file", "replace_file_content", "multi_replace_file_content", "create_file", "delete_file", "mkdir")
+                or t_name.startswith("write_")
+                or t_name.startswith("create_")
+                or t_name.startswith("delete_")
+                or t_name.startswith("modify_")
+            )
+            is_read = t_name in ("read_file", "view_file", "view_file_content", "grep_search", "search_file", "list_files", "list_directory") or t_name.startswith("read_") or t_name.startswith("view_") or t_name.startswith("list_")
+            
+            if is_write:
+                self.add_timeline_event("Modify Files")
+            elif is_read:
+                self.add_timeline_event("Read Files")
+        elif isinstance(event, VerificationStarted):
+            self.add_timeline_event("Verify Changes")
+        elif isinstance(event, VerificationCompleted):
+            passed = event.passed
+            failed = event.failed
+            success = failed == 0 and passed > 0
+            self.verification_runs.append(success)
+        elif isinstance(event, RequestCompleted):
+            self.request_latencies.append(event.total_latency_s * 1000.0)
+            self.request_timestamps.append(timestamp)
+            self.request_success = event.success
+            self.goal_satisfaction_runs.append(event.success)
+            self.add_timeline_event("Complete")
+        elif isinstance(event, MCPReconnect):
+            self.mcp_reconnect_count += 1
+
+    def _log_human_readable(self, event: Any) -> None:
+        from nakama_kun.utils.telemetry_events import (
+            RequestStarted, RequestCompleted, TaskClassified, WorkflowSelected,
+            RAGCompleted, LLMCompleted, ToolCompleted, MCPRegistrySummary,
+            MCPReconnect, PlannerStarted, VerificationStarted, VerificationCompleted
+        )
+
+        if isinstance(event, RequestStarted):
+            logger.info(
+                "\n" +
+                "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+                "REQUEST START\n"
+                f"Request ID: {event.request_id}\n"
+                f"Session ID: {event.session_id or 'N/A'}\n"
+                f"Timestamp: {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(event.timestamp))}\n"
+                "User Query:\n"
+                f'"{event.query}"\n'
+                "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+            )
+        elif isinstance(event, RequestCompleted):
+            metrics = self.get_aggregated_metrics()
+            logger.info(
+                "\n" +
+                "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+                "REQUEST COMPLETE\n"
+                f"Request ID: {event.request_id}\n"
+                f"Total Latency: {event.total_latency_s:.1f}s\n"
+                f"Workflow: {event.workflow}\n"
+                f"Success: {str(event.success).lower()}\n\n"
+                "Dashboard Metrics:\n"
+                f"  Requests Per Minute: {metrics['requests_per_minute']}\n"
+                f"  Average Latency: {metrics['average_latency_ms']/1000.0:.1f}s\n"
+                f"  Average RAG Latency: {metrics['average_rag_latency_ms']/1000.0:.1f}s\n"
+                f"  Average Tool Latency: {metrics['average_tool_latency_ms']/1000.0:.1f}s\n"
+                f"  Average Planning Latency: {metrics['average_planning_latency_ms']/1000.0:.1f}s\n"
+                f"  Verification Success Rate: {metrics['verification_success_rate_pct']:.1f}%\n"
+                f"  Goal Satisfaction Rate: {metrics['goal_satisfaction_rate_pct']:.1f}%\n"
+                f"  Tool Failure Rate: {metrics['tool_failure_rate_pct']:.1f}%\n"
+                f"  MCP Reconnect Count: {metrics['mcp_reconnect_count']}\n"
+                "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+            )
+        elif isinstance(event, TaskClassified):
+            alt_lines = []
+            for name, score in event.alternatives.items():
+                if name != event.predicted_type:
+                    alt_lines.append(f"{name} {score:.2f}")
+            alternatives_text = "\n".join(alt_lines) if alt_lines else "(none)"
+            
+            logger.info(
+                "\n" +
+                "Task Classification\n\n"
+                "Query:\n"
+                f'"{event.query}"\n\n'
+                "Predicted Type:\n"
+                f"{event.predicted_type}\n\n"
+                "Confidence:\n"
+                f"{event.confidence:.2f}\n\n"
+                "Alternative Candidates:\n"
+                f"{alternatives_text}"
+            )
+            if event.fallback_occurred:
+                logger.info(
+                    "\nClassifier confidence below threshold\nUsing default workflow"
+                )
+        elif isinstance(event, WorkflowSelected):
+            skipped_text = "\n".join(event.skipped) if event.skipped else "(none)"
+            logger.info(
+                "\n" +
+                "Workflow Router\n\n"
+                "Selected:\n"
+                f"{event.selected}\n\n"
+                "Reason:\n"
+                f"{event.reason}\n\n"
+                "Skipped:\n"
+                f"{skipped_text}"
+            )
+        elif isinstance(event, RAGCompleted):
+            files_text = "\n".join(f"- {f}" for f in event.retrieved_files) if event.retrieved_files else "  (none)"
+            logger.info(
+                "\n" +
+                "RAG Retrieval\n\n"
+                "Embedding:\n"
+                f"  latency={event.embedding_latency_ms:.0f}ms\n\n"
+                "Vector Search:\n"
+                f"  latency={event.vector_search_latency_ms:.0f}ms\n\n"
+                "Retrieved:\n"
+                f"  chunks={event.retrieved_chunks}\n\n"
+                "Reranker:\n"
+                f"  latency={event.reranker_latency_ms:.0f}ms\n\n"
+                "After Rerank:\n"
+                f"  chunks={event.after_rerank_chunks}\n\n"
+                "Context Assembly:\n"
+                f"  latency={event.context_assembly_latency_ms:.0f}ms\n\n"
+                "Total:\n"
+                f"  latency={event.total_latency_ms:.0f}ms\n\n"
+                "Retrieved Files:\n"
+                f"{files_text}\n\n"
+                "Retrieved Tokens:\n"
+                f"{event.retrieved_tokens}"
+            )
+        elif isinstance(event, LLMCompleted):
+            first_token_text = f"{event.first_token_latency_s:.1f}s" if event.first_token_latency_s is not None else "N/A"
+            generation_text = f"{event.generation_latency_s:.1f}s" if event.generation_latency_s is not None else "N/A"
+            logger.info(
+                "\n" +
+                "LLM Completion\n\n"
+                "Provider:\n"
+                f"{event.provider}\n\n"
+                "Model:\n"
+                f"{event.model}\n\n"
+                "Input Tokens:\n"
+                f"{event.input_tokens}\n\n"
+                "Output Tokens:\n"
+                f"{event.output_tokens}\n\n"
+                "First Token:\n"
+                f"{first_token_text}\n\n"
+                "Generation:\n"
+                f"{generation_text}\n\n"
+                "Total:\n"
+                f"{event.total_latency_s:.1f}s"
+            )
+        elif isinstance(event, ToolCompleted):
+            if event.status == "success":
+                args_text = "\n".join(f"{k}={v}" for k, v in event.arguments.items()) if event.arguments else "(none)"
+                logger.info(
+                    "\n" +
+                    "Tool Execution\n\n"
+                    "Tool:\n"
+                    f"{event.tool}\n\n"
+                    "Arguments:\n"
+                    f"{args_text}\n\n"
+                    "Status:\n"
+                    f"{event.status}\n\n"
+                    "Latency:\n"
+                    f"{event.latency_ms:.0f}ms"
+                )
+            else:
+                logger.info(
+                    "\n" +
+                    "Tool Execution\n\n"
+                    "Tool:\n"
+                    f"{event.tool}\n\n"
+                    "Status:\n"
+                    f"{event.status}\n\n"
+                    "Error:\n"
+                    f"{event.error or 'Permission denied'}"
+                )
+        elif isinstance(event, MCPRegistrySummary):
+            logger.info(
+                "\n" +
+                "MCP Registry Summary\n\n"
+                f"Servers Connected: {event.servers_connected}\n"
+                f"Tools Registered: {event.tools_registered}\n"
+                f"Conflicts Renamed: {event.conflicts_renamed}\n"
+                f"Duplicate Registrations Prevented: {event.duplicate_registrations_prevented}\n"
+                f"Reconnects: {event.reconnects}"
+            )
+        elif isinstance(event, MCPReconnect):
+            logger.info(
+                "\n" +
+                "MCP Reconnect\n\n"
+                "Server:\n"
+                f"{event.server}\n\n"
+                "Attempt:\n"
+                f"{event.attempt}\n\n"
+                "Result:\n"
+                f"{event.result}"
+            )
+        elif isinstance(event, PlannerStarted):
+            steps_text = "\n".join(f"{i}. {step}" for i, step in enumerate(event.generated_steps, 1)) if event.generated_steps else "  (none)"
+            logger.info(
+                "\n" +
+                "Planning Started\n\n"
+                "Goal:\n"
+                f"{event.goal}\n\n"
+                "Generated Steps:\n"
+                f"{steps_text}\n\n"
+                f"Plan Complexity Score: {event.complexity_score}\n"
+                f"Estimated Files Affected: {event.estimated_files_affected}\n"
+                f"Estimated Tool Calls: {event.estimated_tool_calls}"
+            )
+        elif isinstance(event, VerificationStarted):
+            checks_text = "\n".join(f"✓ {c}" for c in event.checks) if event.checks else "  (none)"
+            logger.info(
+                "\n" +
+                "Verification Started\n\n"
+                "Checks:\n"
+                f"{checks_text}"
+            )
+        elif isinstance(event, VerificationCompleted):
+            logger.info(
+                "\n" +
+                "Verification Complete\n\n"
+                "Passed:\n"
+                f"{event.passed}\n\n"
+                "Failed:\n"
+                f"{event.failed}"
+            )
+
+    def _log_structured_json(self, event: Any, event_name: str, req_id: str, timestamp: float) -> None:
+        event_mapping = {
+            "RequestStarted": "request_start",
+            "TaskClassified": "task_classification",
+            "WorkflowSelected": "workflow_routing",
+            "RAGCompleted": "retrieval_complete",
+            "LLMCompleted": "llm_completion",
+            "ToolCompleted": "tool_execution",
+            "PlannerStarted": "planning_started",
+            "PlannerCompleted": "planning_completed",
+            "VerificationStarted": "verification_started",
+            "VerificationCompleted": "verification_complete",
+            "MCPRegistrySummary": "mcp_registry_summary",
+            "MCPReconnect": "mcp_reconnect",
+            "RequestCompleted": "request_complete",
+        }
+        
+        event_type = event_mapping.get(event_name, event_name.lower())
+        
+        component_mapping = {
+            "RequestStarted": "lifecycle",
+            "RequestCompleted": "lifecycle",
+            "TaskClassified": "orchestration",
+            "WorkflowSelected": "orchestration",
+            "RAGCompleted": "rag",
+            "LLMCompleted": "llm",
+            "ToolCompleted": "tool",
+            "PlannerStarted": "planner",
+            "PlannerCompleted": "planner",
+            "VerificationStarted": "verifier",
+            "VerificationCompleted": "verifier",
+            "MCPRegistrySummary": "mcp",
+            "MCPReconnect": "mcp",
+        }
+        component = component_mapping.get(event_name, "general")
+        
+        event_dict = {}
+        for k, v in event.__dict__.items():
+            if k == "total_latency_ms":
+                event_dict["latency_ms"] = v
+            elif k in ("retrieved_chunks", "after_rerank_chunks"):
+                event_dict["chunks"] = v
+            elif k == "total_latency_s":
+                event_dict["latency_s"] = v
+            else:
+                event_dict[k] = v
+                
+        event_dict.pop("request_id", None)
+        
+        log_data = {
+            "request_id": req_id,
+            "component": component,
+            "event": event_type,
+            "timestamp": timestamp,
+            **event_dict
+        }
+        
+        log_file_path = os.path.join(self.workspace_root, "nakama_telemetry.jsonl")
+        with self._json_log_lock:
+            try:
+                with open(log_file_path, "a", encoding="utf-8") as f:
+                    f.write(json.dumps(log_data) + "\n")
+            except Exception:
+                pass
+                
+        logger.bind(
+            structured=True,
+            request_id=req_id,
+            component=component,
+            event=event_type,
+            **event_dict
+        ).debug(f"Structured Telemetry: {event_name}")
+
+    def get_aggregated_metrics(self) -> dict[str, Any]:
+        """Expose aggregated metrics for Fast-API REST endpoint and logs."""
+        now = time.time()
+        
+        recent_requests = [t for t in self.request_timestamps if now - t <= 60.0]
+        rpm = len(recent_requests)
+        
+        avg_latency = sum(self.request_latencies) / len(self.request_latencies) if self.request_latencies else 0.0
+        avg_rag_latency = sum(self.rag_latencies) / len(self.rag_latencies) if self.rag_latencies else 0.0
+        avg_tool_latency = sum(self.tool_latencies) / len(self.tool_latencies) if self.tool_latencies else 0.0
+        
+        # Calculate planning average latency if planner events exist
+        avg_planning_latency = 0.0
+        
+        passed_verifications = sum(1 for v in self.verification_runs if v)
+        verification_success_rate = (passed_verifications / len(self.verification_runs)) * 100.0 if self.verification_runs else 0.0
+        
+        satisfied_goals = sum(1 for g in self.goal_satisfaction_runs if g)
+        goal_satisfaction_rate = (satisfied_goals / len(self.goal_satisfaction_runs)) * 100.0 if self.goal_satisfaction_runs else 0.0
+        
+        failed_tools = sum(1 for t in self.tool_runs if not t)
+        tool_failure_rate = (failed_tools / len(self.tool_runs)) * 100.0 if self.tool_runs else 0.0
+        
+        timeline_list = []
+        for elapsed, event_name in self.timeline_data:
+            timeline_list.append({
+                "time": f"{elapsed // 60:02d}:{elapsed % 60:02d}",
+                "event": event_name
+            })
+            
+        return {
+            "requests_per_minute": rpm,
+            "average_latency_ms": avg_latency,
+            "average_rag_latency_ms": avg_rag_latency,
+            "average_tool_latency_ms": avg_tool_latency,
+            "average_planning_latency_ms": avg_planning_latency,
+            "verification_success_rate_pct": verification_success_rate,
+            "goal_satisfaction_rate_pct": goal_satisfaction_rate,
+            "tool_failure_rate_pct": tool_failure_rate,
+            "mcp_reconnect_count": self.mcp_reconnect_count,
+            "timeline": timeline_list
+        }
 
     def mark_node_running(self, node: str) -> None:
         """Mark a node as currently running and set it as active."""
@@ -211,7 +733,15 @@ class TelemetryCollector:
             self.total_tokens += total
         self._trigger_broadcast()
 
-    def record_tool_call(self, name: str, args: dict[str, Any], path: str, success: bool, error: str | None = None) -> None:
+    def record_tool_call(
+        self,
+        name: str,
+        args: dict[str, Any],
+        path: str,
+        success: bool,
+        latency_ms: float = 0.0,
+        error: str | None = None
+    ) -> None:
         """Record details of a tool execution for aggregation and filesystem context monitoring."""
         is_fs = self._is_fs_tool(name)
         event = {

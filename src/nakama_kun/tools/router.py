@@ -241,9 +241,13 @@ class ToolRouter:
         )
 
         try:
+            import time as _time
+            _exec_start = _time.perf_counter()
             result = await tool.execute(**parsed_args)
+            _exec_latency_ms = (_time.perf_counter() - _exec_start) * 1000.0
             exception_info = "None"
         except Exception as exc:  # noqa: BLE001
+            _exec_latency_ms = 0.0
             logger.error(f"Tool '{name}' raised an unexpected error: {exc}")
             result = ToolResult(success=False, error=str(exc))
             exception_info = str(exc)
@@ -255,8 +259,22 @@ class ToolRouter:
             args=parsed_args,
             path=resolved_path,
             success=result.success,
+            latency_ms=_exec_latency_ms,
             error=result.error if not result.success else None
         )
+
+        # Emit ToolCompleted telemetry event
+        try:
+            from nakama_kun.utils.telemetry_events import ToolCompleted
+            TelemetryCollector.get_instance().emit(ToolCompleted(
+                tool=name,
+                arguments=parsed_args,
+                status="success" if result.success else "failed",
+                latency_ms=_exec_latency_ms,
+                error=result.error if not result.success else None,
+            ))
+        except Exception:
+            pass
 
         success_status = "Success" if result.success else "Failure"
         if not result.success and exception_info == "None":
@@ -270,3 +288,4 @@ class ToolRouter:
             f"Return payload: {payload_info}"
         )
         return result
+

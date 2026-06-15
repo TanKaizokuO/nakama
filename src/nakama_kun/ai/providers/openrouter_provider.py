@@ -116,6 +116,22 @@ class OpenRouterProvider(BaseProvider):
                         )
                     )
 
+            # Emit LLMCompleted telemetry event
+            try:
+                from nakama_kun.utils.telemetry import TelemetryCollector
+                from nakama_kun.utils.telemetry_events import LLMCompleted
+                TelemetryCollector.get_instance().emit(LLMCompleted(
+                    provider="openrouter",
+                    model=response.model or self.settings.model,
+                    input_tokens=prompt_tokens,
+                    output_tokens=completion_tokens,
+                    first_token_latency_s=None,
+                    generation_latency_s=latency,
+                    total_latency_s=latency,
+                ))
+            except Exception:
+                pass
+
             return AIResponse(
                 content=choice_msg.content,
                 model=response.model,
@@ -147,6 +163,9 @@ class OpenRouterProvider(BaseProvider):
         tools: list[dict[str, Any]] | None = None,
         tool_choice: Any | None = None,
     ) -> AsyncIterator[str]:
+        stream_start = time.perf_counter()
+        first_token_latency: float | None = None
+        token_count = 0
         try:
             api_messages = self._convert_messages(messages)
             kwargs: dict[str, Any] = {
@@ -160,9 +179,32 @@ class OpenRouterProvider(BaseProvider):
                 kwargs["tool_choice"] = tool_choice
 
             stream = await self.client.chat.completions.create(**kwargs)
+            model_name = self.settings.model
             async for chunk in stream:
                 if chunk.choices and chunk.choices[0].delta.content:
+                    if first_token_latency is None:
+                        first_token_latency = time.perf_counter() - stream_start
+                    if hasattr(chunk, "model") and chunk.model:
+                        model_name = chunk.model
+                    token_count += 1
                     yield chunk.choices[0].delta.content
+
+            # Emit LLMCompleted telemetry after full stream
+            try:
+                from nakama_kun.utils.telemetry import TelemetryCollector
+                from nakama_kun.utils.telemetry_events import LLMCompleted
+                total_latency = time.perf_counter() - stream_start
+                TelemetryCollector.get_instance().emit(LLMCompleted(
+                    provider="openrouter",
+                    model=model_name,
+                    input_tokens=0,  # Not available from streaming chunks typically
+                    output_tokens=token_count,
+                    first_token_latency_s=first_token_latency,
+                    generation_latency_s=total_latency - (first_token_latency or 0),
+                    total_latency_s=total_latency,
+                ))
+            except Exception:
+                pass
         except openai.AuthenticationError as e:
             raise APIKeyNotFoundError("OpenAI API key not found.") from e
         except openai.RateLimitError as e:

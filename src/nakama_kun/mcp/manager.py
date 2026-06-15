@@ -55,6 +55,18 @@ class MCPManager:
             existing_server = self.registry.get_server(name)
             if existing_server is not None:
                 logger.info("Reconnecting to MCP server '{}'...", name)
+                # Emit MCPReconnect telemetry
+                try:
+                    from nakama_kun.utils.telemetry import TelemetryCollector
+                    from nakama_kun.utils.telemetry_events import MCPReconnect
+                    TelemetryCollector.get_instance().mcp_reconnect_count += 1
+                    TelemetryCollector.get_instance().emit(MCPReconnect(
+                        server=name,
+                        attempt=TelemetryCollector.get_instance().mcp_reconnect_count,
+                        result="pending",
+                    ))
+                except Exception:
+                    pass
             else:
                 logger.info("Discovered and connecting to MCP server '{}'...", name)
 
@@ -96,6 +108,21 @@ class MCPManager:
 
         summary = self.get_startup_summary()
         logger.info("\n" + summary)
+
+        # Emit MCPRegistrySummary telemetry
+        try:
+            from nakama_kun.utils.telemetry import TelemetryCollector
+            from nakama_kun.utils.telemetry_events import MCPRegistrySummary
+            collector = TelemetryCollector.get_instance()
+            collector.emit(MCPRegistrySummary(
+                servers_connected=connected_servers,
+                tools_registered=registered_tools,
+                conflicts_renamed=self.conflicts_renamed,
+                duplicate_registrations_prevented=self.duplicate_registration_prevented,
+                reconnects=collector.mcp_reconnect_count,
+            ))
+        except Exception:
+            pass
 
     async def discover_server_tools(self, name: str) -> None:
         """Discover and register tools for a specific connected server if not already loaded."""

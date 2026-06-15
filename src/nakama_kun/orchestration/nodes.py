@@ -797,6 +797,17 @@ def make_verifier_node(workspace_root: str | None = None) -> Callable[[AgentStat
 
     async def verifier_node(state: AgentState) -> dict[str, Any]:
         logger.info("[LangGraph] Verifier Node starting...")
+
+        # Emit VerificationStarted telemetry
+        try:
+            from nakama_kun.utils.telemetry import TelemetryCollector
+            from nakama_kun.utils.telemetry_events import VerificationStarted
+            required = state.get("required_artifacts", [])
+            checks = [f"Verify artifact: {a}" for a in required] if required else ["Verify execution artifacts"]
+            TelemetryCollector.get_instance().emit(VerificationStarted(checks=checks))
+        except Exception:
+            pass
+
         report = layer.run(state)
         logger.info(f"[LangGraph] Verifier complete: {report.summary}")
         evidence_store = build_evidence_store(state, report, workspace_root)
@@ -813,6 +824,19 @@ def make_verifier_node(workspace_root: str | None = None) -> Callable[[AgentStat
             state.get("required_artifacts", []),
             created_artifacts,
         )
+
+        # Emit VerificationCompleted telemetry
+        try:
+            from nakama_kun.utils.telemetry import TelemetryCollector
+            from nakama_kun.utils.telemetry_events import VerificationCompleted
+            outcome = report.evaluate_outcome()
+            passed = len(verified_artifacts)
+            failed = len(missing_artifacts) + (1 if outcome.any_test_failed else 0)
+            TelemetryCollector.get_instance().emit(VerificationCompleted(passed=passed, failed=failed))
+            TelemetryCollector.get_instance().verification_runs.append(failed == 0)
+        except Exception:
+            pass
+
         return {
             "verification_report": report,
             "evidence_store": evidence_store,
@@ -822,6 +846,7 @@ def make_verifier_node(workspace_root: str | None = None) -> Callable[[AgentStat
         }
 
     return verifier_node
+
 
 
 def make_reviewer_node(chat_service: ChatService, workspace_root: str | None = None) -> Callable[[AgentState], Any]:

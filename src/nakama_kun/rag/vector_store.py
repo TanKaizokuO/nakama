@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+import contextvars
 from dataclasses import dataclass
 from typing import Any
 
@@ -8,6 +9,10 @@ import chromadb
 from chromadb.api.types import Documents, EmbeddingFunction, Embeddings
 
 from nakama_kun.rag.embeddings import EmbeddingProvider
+
+embedding_latency_ctx: contextvars.ContextVar[float] = contextvars.ContextVar("embedding_latency", default=0.0)
+search_latency_ctx: contextvars.ContextVar[float] = contextvars.ContextVar("search_latency", default=0.0)
+
 
 
 @dataclass
@@ -93,6 +98,14 @@ class ChromaVectorStore(VectorStore):
     def db_path(self) -> str:
         return self._db_path
 
+    @property
+    def last_embedding_latency_ms(self) -> float:
+        return embedding_latency_ctx.get()
+
+    @property
+    def last_search_latency_ms(self) -> float:
+        return search_latency_ctx.get()
+
     def add_chunks(self, chunks: list[DocumentChunk]) -> None:
         if not chunks:
             return
@@ -124,10 +137,31 @@ class ChromaVectorStore(VectorStore):
 
         n_results = min(limit, count)
 
-        results = self.collection.query(
-            query_texts=[query],
-            n_results=n_results,
-        )
+        # Measure embedding and search latencies
+        import time
+        embedding_start = time.time()
+        
+        if self.embedding_provider is not None:
+            query_embeddings = self.embedding_provider.embed_documents([query])
+            embedding_latency_ms = (time.time() - embedding_start) * 1000.0
+            
+            search_start = time.time()
+            results = self.collection.query(
+                query_embeddings=query_embeddings,
+                n_results=n_results,
+            )
+            search_latency_ms = (time.time() - search_start) * 1000.0
+        else:
+            embedding_latency_ms = 0.0
+            search_start = time.time()
+            results = self.collection.query(
+                query_texts=[query],
+                n_results=n_results,
+            )
+            search_latency_ms = (time.time() - search_start) * 1000.0
+            
+        embedding_latency_ctx.set(embedding_latency_ms)
+        search_latency_ctx.set(search_latency_ms)
 
         chunks = []
         if results and "ids" in results and results["ids"]:

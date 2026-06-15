@@ -30,6 +30,12 @@ def load_bgem3_model() -> Any:
             print("[RAG] Loading BGE-M3 model...", flush=True)
             logger.info("[RAG] Loading BGE-M3 model...")
             try:
+                import os
+                from nakama_kun.config.rag import RAGSettings
+                settings = RAGSettings()
+                if settings.hf_token and "HF_TOKEN" not in os.environ:
+                    os.environ["HF_TOKEN"] = settings.hf_token
+
                 from sentence_transformers import SentenceTransformer
                 _bgem3_model = SentenceTransformer("BAAI/bge-m3")
             except Exception as e:
@@ -54,6 +60,12 @@ def load_reranker_model() -> Any:
             print("[RAG] Loading BGE reranker...", flush=True)
             logger.info("[RAG] Loading BGE reranker...")
             try:
+                import os
+                from nakama_kun.config.rag import RAGSettings
+                settings = RAGSettings()
+                if settings.hf_token and "HF_TOKEN" not in os.environ:
+                    os.environ["HF_TOKEN"] = settings.hf_token
+
                 from sentence_transformers import CrossEncoder
                 _reranker_model = CrossEncoder("BAAI/bge-reranker-base")
             except Exception as e:
@@ -65,6 +77,7 @@ def load_reranker_model() -> Any:
             _reranker_loaded = True
             _check_ready()
     return _reranker_model
+
 
 
 def load_onnx_model() -> Any:

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import time
 from typing import Any
 
 import questionary
@@ -119,7 +120,8 @@ class AgentMode(BaseMode):
         try:
             await mcp_manager.connect_all()
             mcp_tools = await mcp_manager.get_tools()
-            for tool in mcp_tools:
+            new_mcp_tools = [t for t in mcp_tools if not self._registry.has(t.name)]
+            for tool in new_mcp_tools:
                 self._registry.register(tool)
 
             tool_schemas = self._registry.all_schemas()
@@ -273,25 +275,175 @@ class AgentMode(BaseMode):
         # Keep history in-sync
         history.append(Message(role="user", content=user_task))
 
-        try:
-            final_state = await graph.ainvoke(initial_state)
-            final_answer = final_state.get("final_response") or "Task completed."
+        # Reset centralized TelemetryCollector
+        from nakama_kun.utils.telemetry import TelemetryCollector
+        telemetry = TelemetryCollector.get_instance()
+        telemetry.reset(thread_id=task_id, workspace_root=self._workspace_root)
 
-            # Log task completion success
+        # Setup local timeline feed
+        timeline_events: list[str] = []
+        def format_time() -> str:
+            return time.strftime("%H:%M:%S")
+
+        timeline_events.append(f"[{format_time()}] Telemetry initialized. Starting task...")
+
+        # Setup log interception for TUI collapsible debug panel
+        verbose_logs: list[str] = []
+        
+        # Local log callback to feed the timeline and verbose logs
+        def local_log_handler(message: Any) -> None:
+            record = getattr(message, "record", None)
+            text = record["message"] if record else str(message)
+            
+            # Map clean messages to timeline feed
+            if "[LangGraph]" in text or "[FS_TOOL_PROXY]" in text or "[RAG Vector Ingestion]" in text:
+                clean_text = text.replace("[LangGraph]", "").replace("[FS_TOOL_PROXY]", "🔧 FS Proxy:").strip()
+                timeline_events.append(f"[{format_time()}] {clean_text}")
+            else:
+                verbose_logs.append(f"[{format_time()}] {text}")
+
+        # Register local logger sink
+        from loguru import logger
+        sink_id = logger.add(local_log_handler, level="INFO")
+
+        # Live Layout Components imports
+        from rich.layout import Layout
+        from rich.table import Table
+        from rich.align import Align
+
+        def make_layout() -> Layout:
+            l = Layout()
+            l.split_column(
+                Layout(name="header", size=3),
+                Layout(name="body", ratio=1),
+                Layout(name="logs", size=8)
+            )
+            l["body"].split_row(
+                Layout(name="left", ratio=1),
+                Layout(name="right", ratio=1)
+            )
+            l["left"].split_column(
+                Layout(name="graph", size=5),
+                Layout(name="active_agent", size=7),
+                Layout(name="telemetry", size=8)
+            )
+            l["right"].split_column(
+                Layout(name="evidence", size=7),
+                Layout(name="timeline", ratio=1)
+            )
+            return l
+
+        def generate_renderable() -> Layout:
+            snap = telemetry.get_snapshot()
+            lay = make_layout()
+
+            # Header
+            header_text = Text(f"nakama_kun Telemetry Monitor | Thread: {snap['thread_id'][:8]}...", style="bold magenta", justify="center")
+            lay["header"].update(Panel(header_text, border_style="magenta"))
+
+            # Graph
+            track_str = telemetry.build_execution_track()
+            lay["graph"].update(Panel(Text(track_str, style="cyan"), title="Workflow Execution Path", border_style="cyan"))
+
+            # Active Agent Panel
+            active_node = snap["active_node"]
+            active_name = active_node.replace("_agent_node", "").upper() if active_node != "N/A" else "SUPERVISOR"
+            agent_details = (
+                f"[bold yellow]Active Subroutine:[/bold yellow] {active_name}\n"
+                f"[bold yellow]Local Process:[/bold yellow] {snap['local_process']}\n"
+                f"[bold yellow]Current Task:[/bold yellow] {user_task[:60]}..."
+            )
+            lay["active_agent"].update(Panel(Text.from_markup(agent_details), title="Active Thread context", border_style="yellow"))
+
+            # Telemetry Panel
+            t_table = Table.grid(expand=True)
+            t_table.add_column(ratio=1)
+            t_table.add_column(ratio=1)
+            t_table.add_row(
+                f"[cyan]Workspace Files:[/cyan] {snap['total_files']}",
+                f"[cyan]API Retries:[/cyan] {snap['api_retries']}"
+            )
+            t_table.add_row(
+                f"[cyan]Token Accumulator:[/cyan] {snap['total_tokens']}",
+                f"[cyan]Vector Queries:[/cyan] {snap['vector_queries']}"
+            )
+            t_table.add_row(
+                f"[cyan]Prompt / Completion:[/cyan] {snap['prompt_tokens']} / {snap['completion_tokens']}",
+                f"[cyan]RAG Ingestion Ratio:[/cyan] {snap['rag_final_matches']}/{snap['rag_raw_matches']}"
+            )
+            lay["telemetry"].update(Panel(t_table, title="LLM & RAG Telemetry", border_style="blue"))
+
+            # Evidence Panel
+            e_details = (
+                f"[bold green]Files Examined:[/bold green] {len(snap['files_targeted'])}\n"
+                f"[bold green]Files Modified:[/bold green] {len(snap['files_modified'])}\n"
+                f"[bold green]Total Workspace Touch:[/bold green] {len(snap['files_touched'])}\n"
+                f"[bold green]Scope:[/bold green] {', '.join([os.path.basename(f) for f in snap['files_touched'][:3]])}..."
+            )
+            lay["evidence"].update(Panel(Text.from_markup(e_details), title="Evidence Collection Summary", border_style="green"))
+
+            # Timeline
+            timeline_str = "\n".join(timeline_events[-6:])
+            lay["timeline"].update(Panel(Text(timeline_str, style="dim"), title="Chronological execution timeline", border_style="white"))
+
+            # Logs (collapsible/scrolling)
+            log_str = "\n".join(verbose_logs[-4:]) if verbose_logs else "No debug logs captured yet."
+            lay["logs"].update(Panel(Text(log_str, style="dim italic"), title="Collapsed Debug Trace (--verbose)", border_style="red"))
+
+            return lay
+
+        # Launch streaming display
+        config = {"configurable": {"thread_id": task_id}}
+        last_node = None
+
+        with Live(generate_renderable(), screen=True, auto_refresh=True, refresh_per_second=4) as live:
             try:
-                repo.save_task_metadata(task_id, user_task, "done")
-            except Exception as e:
-                logger.warning(f"Failed to log task success: {e}")
+                async for update in graph.astream(initial_state, config=config, stream_mode="updates"):
+                    node_name = list(update.keys())[0]
+                    node_data = list(update.values())[0]
 
-            return final_answer
+                    if last_node and last_node != node_name:
+                        telemetry.mark_node_completed(last_node)
+                        timeline_events.append(f"[{format_time()}] Node completed: {last_node}")
 
-        except Exception as exc:
-            # Log task execution failure
-            try:
-                repo.save_task_metadata(task_id, user_task, "failed")
-            except Exception as e:
-                logger.warning(f"Failed to log task failure: {e}")
-            raise exc
+                    last_node = node_name
+                    telemetry.mark_node_running(node_name)
+                    timeline_events.append(f"[{format_time()}] Node executing: {node_name}")
+
+                    # Intercept tool calls for timeline
+                    if "tool_results" in node_data and node_data["tool_results"]:
+                        latest_tool = node_data["tool_results"][-1]
+                        success = latest_tool.get("success")
+                        t_name = latest_tool.get("tool")
+                        status = "✓" if success else "✗"
+                        timeline_events.append(f"[{format_time()}] {status} Tool call: {t_name}")
+
+                    live.update(generate_renderable())
+
+                if last_node:
+                    telemetry.mark_node_completed(last_node)
+
+                # Get final answer
+                final_state = await graph.ainvoke(initial_state, config=config)
+                final_answer = final_state.get("final_response") or "Task completed."
+
+                # Log task completion success
+                try:
+                    repo.save_task_metadata(task_id, user_task, "done")
+                except Exception as e:
+                    logger.warning(f"Failed to log task success: {e}")
+
+                return final_answer
+
+            except Exception as exc:
+                # Log task execution failure
+                try:
+                    repo.save_task_metadata(task_id, user_task, "failed")
+                except Exception as e:
+                    logger.warning(f"Failed to log task failure: {e}")
+                raise exc
+            finally:
+                logger.remove(sink_id)
 
     async def _execute_tool_call(self, tc: ToolCall) -> str:
         """Dispatch a single ``ToolCall`` and return the result as a string."""

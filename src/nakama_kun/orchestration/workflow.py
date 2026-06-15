@@ -66,6 +66,10 @@ def route_from_supervisor(state: AgentState) -> str | list[str]:
         logger.warning(f"[LangGraph] Scheduled agents {next_agents} could not be mapped. Routing to final response.")
         return "final_response"
 
+    from nakama_kun.utils.telemetry import TelemetryCollector
+    pending = [rn for rn in routed_nodes if rn != "final_response"]
+    TelemetryCollector.get_instance().set_pending_nodes(pending)
+
     if len(routed_nodes) == 1:
         logger.info(f"[LangGraph] Supervisor routing to single node: {routed_nodes[0]}")
         return routed_nodes[0]
@@ -140,6 +144,37 @@ def route_after_coder(state: AgentState) -> str:
     return "test_agent_node"
 
 
+def wrap_node_with_telemetry(node_name: str, node_func: Any) -> Any:
+    from langchain_core.runnables import RunnableConfig
+    from nakama_kun.utils.telemetry import TelemetryCollector
+
+    async def wrapper(state: Any, config: RunnableConfig = None) -> Any:
+        TelemetryCollector.get_instance().mark_node_running(node_name)
+        
+        # Log ingress indicators
+        if node_name == "supervisor_agent_node":
+            logger.info("[SupervisorAgentNode] Intercepting Task Payload -> Generating Execution Schema")
+        elif node_name == "retriever_agent_node":
+            logger.info("[RetrieverAgentNode] Query Vector Space Mapping -> Executing Semantic Search & Reranking")
+        elif node_name == "verifier_agent_node":
+            logger.info("[VerifierAgentNode] Running workspace verification and testing")
+        
+        try:
+            import inspect
+            sig = inspect.signature(node_func)
+            if "config" in sig.parameters:
+                result = await node_func(state, config)
+            else:
+                result = await node_func(state)
+            TelemetryCollector.get_instance().mark_node_completed(node_name)
+            return result
+        except Exception as e:
+            TelemetryCollector.get_instance().mark_node_failed(node_name)
+            raise e
+
+    return wrapper
+
+
 def build_agent_graph(
     chat_service: ChatService,
     planner_service: PlannerService,
@@ -161,16 +196,16 @@ def build_agent_graph(
     supervisor_agent_node: Any = make_supervisor_agent_node(chat_service)
     final_response_node: Any = make_final_response_node(chat_service)
 
-    # 2. Add nodes to graph
-    workflow.add_node("planner_agent_node", planner_agent_node)
-    workflow.add_node("retriever_agent_node", retriever_agent_node)
-    workflow.add_node("coder_agent_node", coder_agent_node)
-    workflow.add_node("test_agent_node", test_agent_node)
-    workflow.add_node("security_agent_node", security_agent_node)
-    workflow.add_node("verifier_agent_node", verifier_agent_node)
-    workflow.add_node("reviewer_agent_node", reviewer_agent_node)
-    workflow.add_node("supervisor_agent_node", supervisor_agent_node)
-    workflow.add_node("final_response", final_response_node)
+    # 2. Add nodes to graph (wrapped with telemetry)
+    workflow.add_node("planner_agent_node", wrap_node_with_telemetry("planner_agent_node", planner_agent_node))
+    workflow.add_node("retriever_agent_node", wrap_node_with_telemetry("retriever_agent_node", retriever_agent_node))
+    workflow.add_node("coder_agent_node", wrap_node_with_telemetry("coder_agent_node", coder_agent_node))
+    workflow.add_node("test_agent_node", wrap_node_with_telemetry("test_agent_node", test_agent_node))
+    workflow.add_node("security_agent_node", wrap_node_with_telemetry("security_agent_node", security_agent_node))
+    workflow.add_node("verifier_agent_node", wrap_node_with_telemetry("verifier_agent_node", verifier_agent_node))
+    workflow.add_node("reviewer_agent_node", wrap_node_with_telemetry("reviewer_agent_node", reviewer_agent_node))
+    workflow.add_node("supervisor_agent_node", wrap_node_with_telemetry("supervisor_agent_node", supervisor_agent_node))
+    workflow.add_node("final_response", wrap_node_with_telemetry("final_response", final_response_node))
 
     # 3. Define transitions / edges
     workflow.add_edge(START, "supervisor_agent_node")

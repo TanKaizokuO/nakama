@@ -225,10 +225,10 @@ class ToolRouter:
             workspace_root = str(tool.cwd)
 
         resolved_path = "N/A"
-        path_arg = parsed_args.get("path")
+        path_arg = parsed_args.get("path") or parsed_args.get("TargetFile") or parsed_args.get("file_path") or parsed_args.get("file")
         if path_arg:
             try:
-                resolved_path = str(assert_within_workspace(path_arg, workspace_root if workspace_root != "N/A" else os.getcwd()))
+                resolved_path = str(assert_within_workspace(str(path_arg), workspace_root if workspace_root != "N/A" else os.getcwd()))
             except Exception as e:
                 resolved_path = f"Error resolving path: {e}"
 
@@ -247,6 +247,16 @@ class ToolRouter:
             logger.error(f"Tool '{name}' raised an unexpected error: {exc}")
             result = ToolResult(success=False, error=str(exc))
             exception_info = str(exc)
+
+        # Record tool call in telemetry
+        from nakama_kun.utils.telemetry import TelemetryCollector
+        TelemetryCollector.get_instance().record_tool_call(
+            name=name,
+            args=parsed_args,
+            path=resolved_path,
+            success=result.success,
+            error=result.error if not result.success else None
+        )
 
         success_status = "Success" if result.success else "Failure"
         if not result.success and exception_info == "None":

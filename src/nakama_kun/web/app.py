@@ -49,6 +49,12 @@ app.add_middleware(
 )
 
 
+@app.on_event("startup")
+def startup_event() -> None:
+    from nakama_kun.utils.telemetry import TelemetryCollector
+    logger.add(TelemetryCollector.handle_log_record, level="INFO")
+
+
 class PromptRequest(BaseModel):
     text: str
 
@@ -390,8 +396,17 @@ async def run_web_agent_flow(websocket: WebSocket, ctx: Any, text: str) -> None:
 
     from nakama_kun.mcp.manager import MCPManager
     from nakama_kun.rag import get_retriever
+    from nakama_kun.utils.telemetry import TelemetryCollector
+    from nakama_kun.web.service_wiring import broadcast_message
 
     task_id = str(uuid.uuid4())
+    TelemetryCollector.get_instance().reset(thread_id=task_id, workspace_root=ctx.workspace_root)
+
+    async def send_telemetry_update(snapshot: dict[str, Any]) -> None:
+        await broadcast_message({"type": "telemetry", "telemetry": snapshot})
+
+    TelemetryCollector.get_instance().broadcast_callback = send_telemetry_update
+
     with contextlib.suppress(Exception):
         ctx.memory_repo.save_task_metadata(task_id, text, "running")
 
@@ -401,7 +416,8 @@ async def run_web_agent_flow(websocket: WebSocket, ctx: Any, text: str) -> None:
         # Load MCP tools
         await mcp_manager.connect_all()
         mcp_tools = await mcp_manager.get_tools()
-        for t in mcp_tools:
+        new_mcp_tools = [t for t in mcp_tools if not ctx.tool_registry.has(t.name)]
+        for t in new_mcp_tools:
             ctx.tool_registry.register(t)
 
         # Build graph
@@ -411,6 +427,8 @@ async def run_web_agent_flow(websocket: WebSocket, ctx: Any, text: str) -> None:
             tool_registry=ctx.tool_registry,
             tool_router=ctx.tool_router,
         ).compile()
+
+        config = {"configurable": {"thread_id": task_id}}
 
         initial_messages = []
         retriever = get_retriever(ctx.workspace_root)
@@ -458,7 +476,7 @@ async def run_web_agent_flow(websocket: WebSocket, ctx: Any, text: str) -> None:
 
         # Keep socket posted on each step of the LangGraph execution
         last_node = None
-        async for update in graph.astream(initial_state, stream_mode="updates"):
+        async for update in graph.astream(initial_state, config=config, stream_mode="updates"):
             # Format update: e.g. {"node_name": state_changes}
             node_name = list(update.keys())[0]
             node_data = list(update.values())[0]
@@ -483,7 +501,7 @@ async def run_web_agent_flow(websocket: WebSocket, ctx: Any, text: str) -> None:
 
         # Retrieve final response from memory/state
         # Since state values accumulate, we read from memory repo
-        final_state = await graph.ainvoke(initial_state)
+        final_state = await graph.ainvoke(initial_state, config=config)
         final_answer = final_state.get("final_response") or "Task completed."
         
         with contextlib.suppress(Exception):

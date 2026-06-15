@@ -24,8 +24,23 @@ class ToolRegistry:
     def __init__(self) -> None:
         self._tools: dict[str, BaseTool] = {}
 
+    def has(self, name: str) -> bool:
+        """Return True if a tool with *name* is already registered.
+
+        Checks both the local ``_tools`` dict and the MCP registry so the result
+        matches what :meth:`get` and :meth:`names` would report.
+        """
+        if name in self._tools:
+            return True
+        return MCPRegistry.get_instance().find_tool(name) is not None
+
     def register(self, tool: BaseTool) -> None:
-        """Add *tool* to the registry.  Silently overwrites any prior entry."""
+        """Add *tool* to the registry.
+
+        Skips registration (and logs at DEBUG level) if the tool is already
+        present, so callers may call this method idempotently without generating
+        misleading log noise.
+        """
         tool_name = tool.name
         if hasattr(tool, "server_name"):
             server_name = tool.server_name
@@ -34,7 +49,9 @@ class ToolRegistry:
         else:
             server_name = "local"
 
-        # Explicitly protect core built-in tools from shadowing/replacing
+        # --- Duplicate check FIRST (before any logging) ---
+
+        # Explicitly protect core built-in tools from shadowing/replacing.
         PROTECTED_BUILTIN_TOOLS = {
             "read_file",
             "write_file",
@@ -45,34 +62,27 @@ class ToolRegistry:
         }
 
         if tool_name in PROTECTED_BUILTIN_TOOLS and tool_name in self._tools:
-            logger.info(
-                "Duplicate prevention: protected built-in tool '{}' cannot be shadowed or overwritten by server '{}', skipping.",
+            logger.debug(
+                "Tool already registered, skipping (protected built-in '{}' cannot be shadowed by '{}').",
                 tool_name,
                 server_name,
             )
             return
 
+        if tool_name in self._tools:
+            logger.debug(
+                "Tool already registered, skipping: {}",
+                tool_name,
+            )
+            return
+
+        # --- New tool — register and log ---
         logger.debug(
-            "Registering tool '{}' from server '{}'",
+            "Registering tool '{}' from '{}'",
             tool_name,
             server_name,
         )
-
-        before = len(self)
-        if tool_name not in self._tools:
-            self._tools[tool_name] = tool
-        else:
-            logger.info(
-                "Duplicate prevention: tool '{}' already registered in ToolRegistry, skipping.",
-                tool_name,
-            )
-        after = len(self)
-
-        logger.debug(
-            "Registry size before={} after={}",
-            before,
-            after,
-        )
+        self._tools[tool_name] = tool
 
     def get(self, name: str) -> BaseTool:
         """Return the tool registered under *name*.

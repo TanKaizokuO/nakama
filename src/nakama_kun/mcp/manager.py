@@ -27,7 +27,10 @@ class MCPManager:
         self._tools_loaded: set[str] = set()
         self.registration_attempts = 0
         self.successful_registrations = 0
-        self.skipped_duplicates = 0
+        # Tracks server-level skips (discover_server_tools skipped entirely)
+        self.duplicate_discovery_skips = 0
+        # Tracks tool-level skips (tool already in MCPRegistry, skipped in inner loop)
+        self.duplicate_registration_prevented = 0
         self.conflicts_renamed = 0
 
     async def connect_all(self) -> None:
@@ -43,12 +46,10 @@ class MCPManager:
 
         for name, cfg in configs.items():
             if name in self._tools_loaded:
-                logger.info("Duplicate prevention: server '{}' tools already loaded, skipping connection and discovery.", name)
+                logger.debug("Server '{}' tools already loaded, skipping discovery.", name)
                 server = self.registry.get_server(name)
                 if server:
-                    num_tools = len(server.tools)
-                    self.registration_attempts += num_tools
-                    self.skipped_duplicates += num_tools
+                    self.duplicate_discovery_skips += len(server.tools)
                 continue
 
             existing_server = self.registry.get_server(name)
@@ -99,12 +100,10 @@ class MCPManager:
     async def discover_server_tools(self, name: str) -> None:
         """Discover and register tools for a specific connected server if not already loaded."""
         if name in self._tools_loaded:
-            logger.info("Duplicate prevention: server '{}' tools already loaded, skipping discovery.", name)
+            logger.debug("Server '{}' tools already loaded, skipping discovery.", name)
             server = self.registry.get_server(name)
             if server:
-                num_tools = len(server.tools)
-                self.registration_attempts += num_tools
-                self.skipped_duplicates += num_tools
+                self.duplicate_discovery_skips += len(server.tools)
             return
 
         client = self.clients.get(name)
@@ -185,10 +184,10 @@ class MCPManager:
                 
                 self.registration_attempts += 1
                 if target_name in {mt.name for mt in mcp_tools} or self.registry.find_tool(target_name) is not None:
-                    logger.info("Duplicate prevention: tool '{}' already registered, skipping duplicate.", target_name)
-                    self.skipped_duplicates += 1
+                    logger.debug("Tool '{}' already in MCPRegistry, skipping.", target_name)
+                    self.duplicate_registration_prevented += 1
                 else:
-                    logger.info("Registering tool '{}' from server '{}'", target_name, name)
+                    logger.debug("Registering MCP tool '{}' from server '{}'", target_name, name)
                     self.successful_registrations += 1
                     mcp_tools.append(mcp_tool)
 
@@ -262,25 +261,56 @@ class MCPManager:
                 logger.warning(f"Health check failed for server '{name}': {e}")
                 server.status = MCPServerStatus.ERROR
 
-    def get_startup_summary(self) -> str:
-        """Create and return a formatted markdown MCP startup summary."""
-        connected_count = len([s for s in self.registry.list_servers() if s.status == MCPServerStatus.CONNECTED])
-        tools_registered = len(self.registry.list_tools())
-        return (
-            "## MCP Startup Summary\n\n"
-            f"Servers Connected: {connected_count}\n"
-            f"Tools Registered: {tools_registered}\n"
-            f"Conflicts Renamed: {self.conflicts_renamed}\n"
-            f"Duplicate Registrations Prevented: {self.skipped_duplicates}"
-        )
+    def get_startup_summary(self, tool_registry: Any | None = None) -> str:
+        """Create and return a formatted markdown MCP startup summary.
 
-    def diagnostics(self) -> dict[str, Any]:
-        """Expose operational diagnostics and metrics."""
-        return {
+        Args:
+            tool_registry: Optional :class:`~nakama_kun.tools.registry.ToolRegistry`
+                instance.  When provided, the summary includes built-in tool count
+                and total registry size for a complete picture.
+        """
+        connected_count = len([s for s in self.registry.list_servers() if s.status == MCPServerStatus.CONNECTED])
+        mcp_tools_added = self.successful_registrations
+        lines = [
+            "## MCP Startup Summary",
+            "",
+            f"Servers Connected: {connected_count}",
+        ]
+        if tool_registry is not None:
+            total = len(tool_registry)
+            builtin = total - mcp_tools_added
+            lines.append(f"Built-in Tools: {builtin}")
+            lines.append(f"MCP Tools Added: {mcp_tools_added}")
+            lines.append(f"Total Registry Tools: {total}")
+        else:
+            lines.append(f"MCP Tools Added: {mcp_tools_added}")
+        lines += [
+            f"Conflicts Renamed: {self.conflicts_renamed}",
+            f"Duplicate Discovery Skips: {self.duplicate_discovery_skips}",
+            f"Duplicate Registrations Prevented: {self.duplicate_registration_prevented}",
+        ]
+        return "\n".join(lines)
+
+    def diagnostics(self, tool_registry: Any | None = None) -> dict[str, Any]:
+        """Expose operational diagnostics and metrics.
+
+        Args:
+            tool_registry: Optional :class:`~nakama_kun.tools.registry.ToolRegistry`
+                instance.  When provided, ``builtin_tools`` and
+                ``total_registry_tools`` keys are included in the returned dict.
+        """
+        mcp_tools_added = self.successful_registrations
+        result: dict[str, Any] = {
             "servers_connected": len([s for s in self.registry.list_servers() if s.status == MCPServerStatus.CONNECTED]),
-            "tools_registered": len(self.registry.list_tools()),
+            "mcp_tools_added": mcp_tools_added,
             "conflicts_renamed": self.conflicts_renamed,
-            "duplicate_registrations_prevented": self.skipped_duplicates,
+            "duplicate_discovery_skips": self.duplicate_discovery_skips,
+            "duplicate_registration_prevented": self.duplicate_registration_prevented,
             "registration_attempts": self.registration_attempts,
             "successful_registrations": self.successful_registrations,
         }
+        if tool_registry is not None:
+            total = len(tool_registry)
+            result["builtin_tools"] = total - mcp_tools_added
+            result["total_registry_tools"] = total
+        return result

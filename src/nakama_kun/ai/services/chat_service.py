@@ -117,7 +117,9 @@ class ChatService:
             )
             logger.info(
                 f"Agent response received. finish_reason={response.finish_reason} | "
-                f"tool_calls={len(response.tool_calls or [])}"
+                f"tool_calls={len(response.tool_calls or [])} | "
+                f"Latency: {response.latency:.2f}s | "
+                f"Tokens: {response.usage.total_tokens} (Prompt: {response.usage.prompt_tokens}, Completion: {response.usage.completion_tokens})"
             )
             return response
         except Exception as e:

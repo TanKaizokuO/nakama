@@ -39,3 +39,7 @@ class RAGSettings(BaseSettings):
     rag_chunk_overlap_lines: int = Field(
         default=10, validation_alias="RAG_CHUNK_OVERLAP_LINES"
     )
+    hf_token: str | None = Field(
+        default=None, validation_alias="HF_TOKEN"
+    )
+

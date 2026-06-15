@@ -23,6 +23,10 @@ class AISettings(BaseSettings):
     openrouter_base_url: str = Field(
         default="https://openrouter.ai/api/v1", validation_alias="OPENROUTER_BASE_URL"
     )
+    hf_token: str | None = Field(
+        default=None, validation_alias="HF_TOKEN"
+    )
+
 
     @property
     def model(self) -> str:

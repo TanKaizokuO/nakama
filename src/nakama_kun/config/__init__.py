@@ -52,7 +52,44 @@ def find_env_file() -> str:
     return ".env"  # Default fallback
 
 
+def load_env_vars() -> None:
+    """Load environment variables from the `.env` file into os.environ."""
+    import os
+    from pathlib import Path
+
+    env_file = find_env_file()
+    if not Path(env_file).is_file():
+        return
+
+    try:
+        import dotenv
+        dotenv.load_dotenv(env_file)
+    except ImportError:
+        # Fallback manual parser in case python-dotenv is not installed
+        try:
+            with open(env_file, "r", encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line or line.startswith("#"):
+                        continue
+                    if "=" in line:
+                        key, val = line.split("=", 1)
+                        key = key.strip()
+                        val = val.strip()
+                        if len(val) >= 2 and val[0] in ('"', "'") and val[-1] == val[0]:
+                            val = val[1:-1]
+                        if key and key not in os.environ:
+                            os.environ[key] = val
+        except Exception:
+            pass
+
+
+# Automatically load env vars on import of this configuration package
+load_env_vars()
+
+
 def get_default_config() -> AppConfig:
     """Return the default application configuration."""
     return AppConfig()
+
 

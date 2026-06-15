@@ -327,20 +327,20 @@ async def test_duplicate_prevention_metrics(temp_workspace: Path) -> None:
     with patch("nakama_kun.mcp.manager.MCPClient", return_value=mock_client):
         await manager.connect_all()
 
-    # Metrics on manager:
-    # 1 attempt: 1 success ("tool_one"), 0 skipped duplicates
+    # Metrics on manager after first connect:
+    # 1 attempt, 1 success, 0 duplicate_registration_prevented
     assert manager.registration_attempts == 1
     assert manager.successful_registrations == 1
-    assert manager.skipped_duplicates == 0
+    assert manager.duplicate_registration_prevented == 0
 
-    # Now call connect_all again, which skips discovery entirely because it is already loaded
+    # Second connect skips discovery entirely because server is already loaded.
+    # duplicate_discovery_skips should increment by 1 (number of tools on that server).
     with patch("nakama_kun.mcp.manager.MCPClient", return_value=mock_client):
         await manager.connect_all()
 
-    # The skip of the server's tools (1 tool loaded) adds:
-    # attempts += 1, skipped += 1
-    assert manager.registration_attempts == 2
-    assert manager.skipped_duplicates == 1
+    assert manager.registration_attempts == 1
+    assert manager.duplicate_discovery_skips == 1
+    assert manager.duplicate_registration_prevented == 0
     assert manager.successful_registrations == 1
 
 
@@ -382,15 +382,17 @@ async def test_startup_summary(temp_workspace: Path) -> None:
     summary = manager.get_startup_summary()
     assert "## MCP Startup Summary" in summary
     assert "Servers Connected: 1" in summary
-    assert "Tools Registered: 1" in summary
+    assert "MCP Tools Added: 1" in summary
     assert "Conflicts Renamed: 0" in summary
+    assert "Duplicate Discovery Skips: 0" in summary
     assert "Duplicate Registrations Prevented: 0" in summary
 
     diag = manager.diagnostics()
     assert diag["servers_connected"] == 1
-    assert diag["tools_registered"] == 1
+    assert diag["mcp_tools_added"] == 1
     assert diag["conflicts_renamed"] == 0
-    assert diag["duplicate_registrations_prevented"] == 0
+    assert diag["duplicate_discovery_skips"] == 0
+    assert diag["duplicate_registration_prevented"] == 0
     assert diag["registration_attempts"] == 1
     assert diag["successful_registrations"] == 1
 

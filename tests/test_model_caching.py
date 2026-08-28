@@ -63,7 +63,9 @@ def test_get_retriever_reuses_instances(tmp_path):
     db_dir = tmp_path / ".rag"
     db_dir.mkdir(parents=True, exist_ok=True)
     
-    with patch.dict("os.environ", {"RAG_ENABLED": "True", "RAG_DB_PATH": str(db_dir)}):
+    with patch("sentence_transformers.SentenceTransformer", MagicMock()), \
+         patch("sentence_transformers.CrossEncoder", MagicMock()), \
+         patch.dict("os.environ", {"RAG_ENABLED": "True", "RAG_DB_PATH": str(db_dir)}):
         ret1 = get_retriever(str(tmp_path))
         ret2 = get_retriever(str(tmp_path))
         

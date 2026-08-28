@@ -160,7 +160,8 @@ class TestAgentLoop:
         with patch("nakama_kun.agents.retriever.RetrieverAgent.execute", side_effect=mock_retriever_execute), \
              patch("nakama_kun.agents.test_agent.TestAgent.execute", side_effect=mock_test_agent_execute), \
              patch("nakama_kun.agents.security.SecurityAgent.execute", side_effect=mock_security_agent_execute), \
-             patch("nakama_kun.agents.verifier.VerifierAgent.execute", side_effect=mock_verifier_execute):
+             patch("nakama_kun.agents.verifier.VerifierAgent.execute", side_effect=mock_verifier_execute), \
+             patch("nakama_kun.rag.get_retriever", return_value=None):
             yield
 
     def _make_chat_service(self, responses: list[AIResponse]) -> Any:

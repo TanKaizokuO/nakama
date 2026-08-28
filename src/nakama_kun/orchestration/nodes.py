@@ -1566,6 +1566,33 @@ def make_reviewer_agent_node(chat_service: ChatService, workspace_root: str | No
                 "messages": [Message(role="assistant", content=f"Reviewer: Rejected. {feedback}")],
             }
 
+        # Auto-approve RETRIEVAL tasks with evidence or goal satisfied
+        task_type = state.get("task_type") or "MODIFICATION"
+        retrieval_package = state.get("retrieval_package")
+        goal_satisfied = state.get("goal_satisfied", False)
+
+        if task_type == "RETRIEVAL" and (goal_satisfied or retrieval_package is not None):
+            logger.info("[LangGraph] RETRIEVAL task with evidence/goal satisfied — auto-approving.")
+            history = list(state.get("agent_history", []))
+            history.append({
+                "agent": "ReviewerAgent",
+                "thought": "Auto-approved retrieval task because evidence was gathered or goal is satisfied.",
+                "handoff": {
+                    "approved": True,
+                    "route_to": None,
+                    "bugs": [],
+                    "risks": [],
+                    "feedback": None
+                }
+            })
+            return {
+                "reviewer_feedback": None,
+                "reviewer_route": None,
+                "status": "done",
+                "agent_history": history,
+                "messages": [Message(role="assistant", content="Reviewer: Auto-approved retrieval task.")],
+            }
+
         from nakama_kun.agents.reviewer import ReviewerAgent
         agent = ReviewerAgent(chat_service)
         res = await agent.run(dict(state))

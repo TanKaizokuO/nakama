@@ -297,22 +297,45 @@ class AgentMode(BaseMode):
 
         timeline_events.append(f"[{_ts()}] Telemetry initialized — task starting")
 
+        # ── Telemetry subscription ─────────────────────────────────────
+        from queue import Queue
+        telemetry_queue: Queue = Queue()
+        telemetry_events: collections.deque = collections.deque(maxlen=200)
+        last_rag_event = [None]
+        last_mcp_event = [None]
+
+        def _handle_telemetry(event: Any) -> None:
+            telemetry_queue.put(event)
+
+        from nakama_kun.telemetry.event_bus import telemetry_bus
+        telemetry_bus.subscribe(_handle_telemetry)
+
+        def drain_telemetry_queue() -> None:
+            while not telemetry_queue.empty():
+                try:
+                    ev = telemetry_queue.get_nowait()
+                except Exception:
+                    break
+                telemetry_events.append(ev)
+                if ev.category == "rag":
+                    last_rag_event[0] = ev
+                    timeline_events.append(f"[{_ts()}] 🔍 RAG: Retrieved {ev.metadata.get('retrieved_chunks', 0)} chunks")
+                elif ev.category == "mcp":
+                    last_mcp_event[0] = ev
+                elif ev.category == "tool":
+                    status_icon = "✓" if ev.metadata.get("status") == "success" else "✗"
+                    tool_name = ev.metadata.get("tool", "unknown")
+                    timeline_events.append(f"[{_ts()}] {status_icon} Tool: {tool_name}")
+                elif ev.category == "workflow":
+                    # Extract title and first line of content
+                    first_line = ev.content.splitlines()[0] if ev.content else ""
+                    timeline_events.append(f"[{_ts()}] ◆ {ev.title}: {first_line}")
+
         # ── Local loguru sink ──────────────────────────────────────────
         def local_log_handler(message: Any) -> None:
             record = getattr(message, "record", None)
             text = record["message"] if record else str(message)
-
-            if "[LangGraph]" in text:
-                clean = text.replace("[LangGraph]", "").strip()
-                timeline_events.append(f"[{_ts()}] ◆ {clean}")
-            elif "[FS_TOOL_PROXY]" in text:
-                clean = text.replace("[FS_TOOL_PROXY]", "🔧 FS:").strip()
-                timeline_events.append(f"[{_ts()}] {clean}")
-            elif "[RAG Vector Ingestion]" in text:
-                clean = text.replace("[RAG Vector Ingestion]", "🔍 RAG:").strip()
-                timeline_events.append(f"[{_ts()}] {clean}")
-            else:
-                verbose_logs.append(f"[{_ts()}] {text[:160]}")
+            verbose_logs.append(f"[{_ts()}] {text[:160]}")
 
         sink_id = logger.add(local_log_handler, level="INFO")
 
@@ -509,44 +532,92 @@ class AgentMode(BaseMode):
                 padding=(0, 1),
             )
 
-        def _build_telemetry_panel(snap: dict[str, Any]) -> Panel:
-            table = Table.grid(expand=True, padding=(0, 1))
-            table.add_column(ratio=1)
-            table.add_column(ratio=1)
+        def _build_telemetry_cards_panel(snap: dict[str, Any]) -> Panel:
+            from rich.console import Group
 
-            total_tok = snap["total_tokens"]
-            prompt_tok = snap["prompt_tokens"]
-            comp_tok = snap["completion_tokens"]
-            retries = snap["api_retries"]
-            vq = snap["vector_queries"]
-            raw = snap["rag_raw_matches"]
-            final_m = snap["rag_final_matches"]
-            ratio_pct = snap["rag_compression_ratio"]
-            ws_files = snap["total_files"]
-            elapsed = _format_elapsed(elapsed_s[0])
+            # Create cards
+            # RAG Card
+            rag_table = Table.grid(expand=True, padding=(0, 1))
+            rag_table.add_column(width=24, no_wrap=True)
+            rag_table.add_column(justify="right")
+            
+            if last_rag_event[0]:
+                meta = last_rag_event[0].metadata
+                rag_table.add_row("Query Latency:", f"{meta.get('total_latency_ms', 0.0):.0f}ms")
+                rag_table.add_row("Chunks Retrieved:", str(meta.get('retrieved_chunks', 0)))
+                rag_table.add_row("Chunks Reranked:", str(meta.get('after_rerank_chunks', 0)))
+                rag_table.add_row("Tokens:", f"{meta.get('retrieved_tokens', 0):,}")
+            else:
+                rag_table.add_row("Query Latency:", "-")
+                rag_table.add_row("Chunks Retrieved:", "-")
+                rag_table.add_row("Chunks Reranked:", "-")
+                rag_table.add_row("Tokens:", "-")
+                
+            rag_panel = Panel(
+                rag_table,
+                title="[bold green]Retrieval[/bold green]",
+                border_style="green",
+                padding=(0, 1)
+            )
 
-            table.add_row(
-                Text(f"⏱  Runtime: {elapsed}", style="cyan"),
-                Text(f"⚙  API Retries: {retries}", style="yellow" if retries else "dim"),
+            # MCP Card
+            mcp_table = Table.grid(expand=True, padding=(0, 1))
+            mcp_table.add_column(width=24, no_wrap=True)
+            mcp_table.add_column(justify="right")
+            
+            if last_mcp_event[0]:
+                meta = last_mcp_event[0].metadata
+                mcp_table.add_row("Connected Servers:", str(meta.get('servers_connected', 0)))
+                mcp_table.add_row("Registered Tools:", str(meta.get('tools_registered', 0)))
+                mcp_table.add_row("Conflicts Renamed:", str(meta.get('conflicts_renamed', 0)))
+            else:
+                mcp_table.add_row("Connected Servers:", "-")
+                mcp_table.add_row("Registered Tools:", "-")
+                mcp_table.add_row("Conflicts Renamed:", "-")
+                
+            mcp_panel = Panel(
+                mcp_table,
+                title="[bold blue]MCP[/bold blue]",
+                border_style="blue",
+                padding=(0, 1)
             )
-            table.add_row(
-                Text(f"🔤  Tokens: {total_tok:,}", style="cyan"),
-                Text(f"🔍  RAG Queries: {vq}", style="cyan"),
-            )
-            table.add_row(
-                Text(f"   ↳ Prompt: {prompt_tok:,}  Completion: {comp_tok:,}", style="dim"),
-                Text(f"   ↳ {final_m}/{raw}  ({ratio_pct:.1f}% retained)", style="dim"),
-            )
-            table.add_row(
-                Text(f"📂  Workspace Files: {ws_files:,}", style="cyan"),
-                Text(f"🤖  Agent Calls: {agent_calls[0]}", style="cyan"),
+
+            # Recent Events Card
+            recent_table = Table.grid(expand=True, padding=(0, 1))
+            recent_evs = list(telemetry_events)[-8:]
+            if recent_evs:
+                for ev in recent_evs:
+                    cat_color = {
+                        "rag": "green",
+                        "llm": "magenta",
+                        "tool": "cyan",
+                        "workflow": "yellow",
+                        "mcp": "blue",
+                        "lifecycle": "white",
+                        "planner": "orange3",
+                        "verifier": "red",
+                    }.get(ev.category, "white")
+                    recent_table.add_row(
+                        Text.assemble(
+                            (f"[{ev.category}] ", f"bold {cat_color}"),
+                            (ev.title, "white")
+                        )
+                    )
+            else:
+                recent_table.add_row(Text("No telemetry events yet.", style="dim"))
+                
+            recent_panel = Panel(
+                recent_table,
+                title="[bold white]Recent Telemetry Events[/bold white]",
+                border_style="white",
+                padding=(0, 1)
             )
 
             return Panel(
-                table,
-                title="[bold blue]LLM & RAG Telemetry[/bold blue]",
-                border_style="blue",
-                padding=(0, 1),
+                Group(rag_panel, mcp_panel, recent_panel),
+                title="[bold cyan]Telemetry Event Monitor[/bold cyan]",
+                border_style="cyan",
+                padding=(0, 1)
             )
 
         def _build_evidence_panel(snap: dict[str, Any]) -> Panel:
@@ -604,7 +675,7 @@ class AgentMode(BaseMode):
             lay["header"].update(_build_header(snap))
             lay["graph"].update(_build_graph_panel(snap))
             lay["active_agent"].update(_build_active_agent_panel(snap))
-            lay["telemetry"].update(_build_telemetry_panel(snap))
+            lay["telemetry"].update(_build_telemetry_cards_panel(snap))
             lay["evidence"].update(_build_evidence_panel(snap))
             lay["timeline"].update(_build_timeline_panel())
             lay["logs"].update(_build_log_drawer())
@@ -620,6 +691,7 @@ class AgentMode(BaseMode):
                     async for update in graph.astream(
                         initial_state, config=config, stream_mode="updates"
                     ):
+                        drain_telemetry_queue()
                         node_name, node_data = next(iter(update.items()))
                         iteration_count[0] += 1
                         agent_calls[0] += 1
@@ -642,6 +714,7 @@ class AgentMode(BaseMode):
                                 f"[{_ts()}] {status_icon} {t_name}"
                             )
 
+                    drain_telemetry_queue()
                     if last_node[0]:
                         timeline_events.append(f"[{_ts()}] ✓ Graph execution complete")
 
@@ -651,6 +724,7 @@ class AgentMode(BaseMode):
                         logger.warning(f"Failed to log task success: {e}")
 
                 except Exception as exc:
+                    drain_telemetry_queue()
                     timeline_events.append(f"[{_ts()}] ✗ Execution error: {exc}")
                     try:
                         repo.save_task_metadata(task_id, user_task, "failed")
@@ -668,6 +742,7 @@ class AgentMode(BaseMode):
                         async for update in graph.astream(
                             initial_state, config=config, stream_mode="updates"
                         ):
+                            drain_telemetry_queue()
                             node_name, node_data = next(iter(update.items()))
                             iteration_count[0] += 1
                             agent_calls[0] += 1
@@ -695,6 +770,7 @@ class AgentMode(BaseMode):
 
                             live.update(_generate_renderable())
 
+                        drain_telemetry_queue()
                         # Mark final node completed
                         if last_node[0]:
                             timeline_events.append(f"[{_ts()}] ✓ Graph execution complete")
@@ -705,6 +781,7 @@ class AgentMode(BaseMode):
                             logger.warning(f"Failed to log task success: {e}")
 
                     except Exception as exc:
+                        drain_telemetry_queue()
                         timeline_events.append(f"[{_ts()}] ✗ Execution error: {exc}")
                         try:
                             repo.save_task_metadata(task_id, user_task, "failed")
@@ -717,7 +794,6 @@ class AgentMode(BaseMode):
                 console.clear()
 
         finally:
-            from nakama_kun.utils.telemetry import request_id_ctx, session_id_ctx, request_start_time_ctx
             from nakama_kun.utils.telemetry_events import RequestCompleted
             elapsed = time.time() - start_time_val
             telemetry.emit(RequestCompleted(request_id=req_id, total_latency_s=elapsed, workflow="agent_execution", success=telemetry.request_success))

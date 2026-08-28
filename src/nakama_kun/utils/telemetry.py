@@ -348,6 +348,9 @@ class TelemetryCollector:
             RAGCompleted, LLMCompleted, ToolCompleted, MCPRegistrySummary,
             MCPReconnect, PlannerStarted, VerificationStarted, VerificationCompleted
         )
+        from nakama_kun.telemetry.event_bus import telemetry_bus
+        from nakama_kun.telemetry.events import TelemetryEvent
+        import dataclasses
 
         if isinstance(event, RequestStarted):
             logger.info(
@@ -360,6 +363,14 @@ class TelemetryCollector:
                 "User Query:\n"
                 f'"{event.query}"\n'
                 "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+            )
+            telemetry_bus.publish(
+                TelemetryEvent(
+                    category="lifecycle",
+                    title="Request Start",
+                    content=f"Request ID: {event.request_id}\nQuery: {event.query}",
+                    metadata=dataclasses.asdict(event),
+                )
             )
         elif isinstance(event, RequestCompleted):
             metrics = self.get_aggregated_metrics()
@@ -382,6 +393,14 @@ class TelemetryCollector:
                 f"  Tool Failure Rate: {metrics['tool_failure_rate_pct']:.1f}%\n"
                 f"  MCP Reconnect Count: {metrics['mcp_reconnect_count']}\n"
                 "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+            )
+            telemetry_bus.publish(
+                TelemetryEvent(
+                    category="lifecycle",
+                    title="Request Complete",
+                    content=f"Request ID: {event.request_id}\nLatency: {event.total_latency_s:.1f}s\nSuccess: {event.success}",
+                    metadata=dataclasses.asdict(event),
+                )
             )
         elif isinstance(event, TaskClassified):
             alt_lines = []
@@ -406,6 +425,14 @@ class TelemetryCollector:
                 logger.info(
                     "\nClassifier confidence below threshold\nUsing default workflow"
                 )
+            telemetry_bus.publish(
+                TelemetryEvent(
+                    category="workflow",
+                    title="Task Classification",
+                    content=f"Predicted Type: {event.predicted_type}\nConfidence: {event.confidence:.2f}",
+                    metadata=dataclasses.asdict(event),
+                )
+            )
         elif isinstance(event, WorkflowSelected):
             skipped_text = "\n".join(event.skipped) if event.skipped else "(none)"
             logger.info(
@@ -417,6 +444,14 @@ class TelemetryCollector:
                 f"{event.reason}\n\n"
                 "Skipped:\n"
                 f"{skipped_text}"
+            )
+            telemetry_bus.publish(
+                TelemetryEvent(
+                    category="workflow",
+                    title="Workflow Router",
+                    content=f"Selected: {event.selected}\nReason: {event.reason}",
+                    metadata=dataclasses.asdict(event),
+                )
             )
         elif isinstance(event, RAGCompleted):
             files_text = "\n".join(f"- {f}" for f in event.retrieved_files) if event.retrieved_files else "  (none)"
@@ -442,6 +477,14 @@ class TelemetryCollector:
                 "Retrieved Tokens:\n"
                 f"{event.retrieved_tokens}"
             )
+            telemetry_bus.publish(
+                TelemetryEvent(
+                    category="rag",
+                    title="RAG Retrieval",
+                    content=f"Query: {event.query}\nTotal Latency: {event.total_latency_ms:.0f}ms\nRetrieved Chunks: {event.retrieved_chunks}",
+                    metadata=dataclasses.asdict(event),
+                )
+            )
         elif isinstance(event, LLMCompleted):
             first_token_text = f"{event.first_token_latency_s:.1f}s" if event.first_token_latency_s is not None else "N/A"
             generation_text = f"{event.generation_latency_s:.1f}s" if event.generation_latency_s is not None else "N/A"
@@ -462,6 +505,14 @@ class TelemetryCollector:
                 f"{generation_text}\n\n"
                 "Total:\n"
                 f"{event.total_latency_s:.1f}s"
+            )
+            telemetry_bus.publish(
+                TelemetryEvent(
+                    category="llm",
+                    title="LLM Completion",
+                    content=f"Provider: {event.provider}\nModel: {event.model}\nTokens: input={event.input_tokens}, output={event.output_tokens}\nTotal Latency: {event.total_latency_s:.1f}s",
+                    metadata=dataclasses.asdict(event),
+                )
             )
         elif isinstance(event, ToolCompleted):
             if event.status == "success":
@@ -489,6 +540,14 @@ class TelemetryCollector:
                     "Error:\n"
                     f"{event.error or 'Permission denied'}"
                 )
+            telemetry_bus.publish(
+                TelemetryEvent(
+                    category="tool",
+                    title="Tool Execution",
+                    content=f"Tool: {event.tool}\nStatus: {event.status}\nLatency: {event.latency_ms:.0f}ms",
+                    metadata=dataclasses.asdict(event),
+                )
+            )
         elif isinstance(event, MCPRegistrySummary):
             logger.info(
                 "\n" +
@@ -498,6 +557,14 @@ class TelemetryCollector:
                 f"Conflicts Renamed: {event.conflicts_renamed}\n"
                 f"Duplicate Registrations Prevented: {event.duplicate_registrations_prevented}\n"
                 f"Reconnects: {event.reconnects}"
+            )
+            telemetry_bus.publish(
+                TelemetryEvent(
+                    category="mcp",
+                    title="MCP Registry",
+                    content=f"Servers Connected: {event.servers_connected}\nTools Registered: {event.tools_registered}",
+                    metadata=dataclasses.asdict(event),
+                )
             )
         elif isinstance(event, MCPReconnect):
             logger.info(
@@ -509,6 +576,14 @@ class TelemetryCollector:
                 f"{event.attempt}\n\n"
                 "Result:\n"
                 f"{event.result}"
+            )
+            telemetry_bus.publish(
+                TelemetryEvent(
+                    category="mcp",
+                    title="MCP Reconnect",
+                    content=f"Server: {event.server}\nResult: {event.result}",
+                    metadata=dataclasses.asdict(event),
+                )
             )
         elif isinstance(event, PlannerStarted):
             steps_text = "\n".join(f"{i}. {step}" for i, step in enumerate(event.generated_steps, 1)) if event.generated_steps else "  (none)"
@@ -523,6 +598,14 @@ class TelemetryCollector:
                 f"Estimated Files Affected: {event.estimated_files_affected}\n"
                 f"Estimated Tool Calls: {event.estimated_tool_calls}"
             )
+            telemetry_bus.publish(
+                TelemetryEvent(
+                    category="planner",
+                    title="Planning Started",
+                    content=f"Goal: {event.goal}\nComplexity Score: {event.complexity_score}",
+                    metadata=dataclasses.asdict(event),
+                )
+            )
         elif isinstance(event, VerificationStarted):
             checks_text = "\n".join(f"✓ {c}" for c in event.checks) if event.checks else "  (none)"
             logger.info(
@@ -530,6 +613,14 @@ class TelemetryCollector:
                 "Verification Started\n\n"
                 "Checks:\n"
                 f"{checks_text}"
+            )
+            telemetry_bus.publish(
+                TelemetryEvent(
+                    category="verifier",
+                    title="Verification Started",
+                    content=f"Checks: {', '.join(event.checks)}",
+                    metadata=dataclasses.asdict(event),
+                )
             )
         elif isinstance(event, VerificationCompleted):
             logger.info(
@@ -539,6 +630,14 @@ class TelemetryCollector:
                 f"{event.passed}\n\n"
                 "Failed:\n"
                 f"{event.failed}"
+            )
+            telemetry_bus.publish(
+                TelemetryEvent(
+                    category="verifier",
+                    title="Verification Complete",
+                    content=f"Passed: {event.passed}\nFailed: {event.failed}",
+                    metadata=dataclasses.asdict(event),
+                )
             )
 
     def _log_structured_json(self, event: Any, event_name: str, req_id: str, timestamp: float) -> None:

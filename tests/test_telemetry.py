@@ -97,3 +97,31 @@ def test_filesystem_tool_aggregation():
     assert len(collector.fs_aggregated_events) == 1
     assert collector.fs_aggregated_events[0]["count"] == 3
     assert "Aggregated Local Context Ingestion (3 IO operations compiled)" in collector.fs_aggregated_events[0]["description"]
+
+
+def test_telemetry_event_bus():
+    from nakama_kun.telemetry.events import TelemetryEvent
+    from nakama_kun.telemetry.event_bus import telemetry_bus
+    from datetime import datetime
+
+    events_received = []
+
+    def subscriber(event):
+        events_received.append(event)
+
+    telemetry_bus.subscribe(subscriber)
+
+    test_event = TelemetryEvent(
+        category="rag",
+        title="RAG Retrieval",
+        content="Retrieval completed",
+        metadata={"total_latency_ms": 100},
+        timestamp=datetime.utcnow()
+    )
+
+    telemetry_bus.publish(test_event)
+
+    assert len(events_received) == 1
+    assert events_received[0].category == "rag"
+    assert events_received[0].title == "RAG Retrieval"
+    assert events_received[0].metadata["total_latency_ms"] == 100

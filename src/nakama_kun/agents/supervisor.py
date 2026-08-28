@@ -102,6 +102,61 @@ class SupervisorAgent(BaseAgent):
         telemetry["task_latency"] = latencies
         telemetry["failure_rates"] = failure_rates
 
+        # Check retry limit / loop detection
+        retry_count = state.get("retry_count", 0)
+        recent_agents = [d.get("agent") for d in delegation_history if isinstance(d, dict)]
+        
+        forced_decision = None
+        if retry_count >= 3:
+            logger.warning("[SupervisorAgent] Retry count limit reached. Forcing final_response.")
+            forced_decision = SupervisorDecision(
+                rationale="Forced completion due to retry limit.",
+                next_agents=["final_response"],
+                delegations=[],
+                status="done"
+            )
+        elif len(recent_agents) >= 3 and len(set(recent_agents[-3:])) == 1:
+            logger.warning(f"[SupervisorAgent] Cycle detected for agent {recent_agents[-1]}. Forcing final_response.")
+            forced_decision = SupervisorDecision(
+                rationale="Forced completion due to cycle detection.",
+                next_agents=["final_response"],
+                delegations=[],
+                status="done"
+            )
+
+        if forced_decision:
+            # Update delegation history
+            for agent_name in forced_decision.next_agents:
+                delegation_history.append({
+                    "agent": agent_name,
+                    "timestamp": len(delegation_history),
+                })
+            telemetry["delegation_history"] = delegation_history
+
+            # Log reasoning to history
+            thought = f"Scheduled: {forced_decision.next_agents}. Rationale: {forced_decision.rationale}"
+            history_entry = {
+                "agent": self.name,
+                "thought": thought,
+                "handoff": {
+                    "next_agents": forced_decision.next_agents,
+                    "status": forced_decision.status,
+                    "rationale": forced_decision.rationale,
+                }
+            }
+            serializable_delegations = [
+                d if isinstance(d, dict) else d.model_dump()
+                for d in forced_decision.delegations
+            ]
+            return {
+                "status": forced_decision.status,
+                "delegations": serializable_delegations,
+                "supervisor_telemetry": telemetry,
+                "agent_history": [history_entry],
+                "messages": [Message(role="assistant", content=f"Supervisor Decision:\n{thought}")],
+                "reviewer_route": None,
+            }
+
         # 2. Formulate LLM prompts
         agent_profiles = [
             f"- {a.name} (role: {a.role}): capabilities={a.capabilities}, tools={a.tool_access}"
@@ -219,6 +274,21 @@ Please provide your rationale, task delegations updates, and specify the next ag
         active_agent = state.get("active_agent", "")
         task_type = state.get("task_type") or "MODIFICATION"
         reviewer_feedback = state.get("reviewer_feedback")
+        retry_count = state.get("retry_count", 0)
+
+        # Detect cycling in delegation history
+        telemetry = state.get("supervisor_telemetry") or {}
+        delegation_history = telemetry.get("delegation_history") or []
+        recent_agents = [d.get("agent") for d in delegation_history if isinstance(d, dict)]
+
+        if retry_count >= 3 or (len(recent_agents) >= 3 and len(set(recent_agents[-3:])) == 1):
+            logger.warning("[SupervisorAgent Fallback] Retry limit or cycling detected. Forcing final_response.")
+            return SupervisorDecision(
+                rationale="Fallback loop guard forced task completion.",
+                next_agents=["final_response"],
+                delegations=[],
+                status="done"
+            )
 
         next_agents = []
         status = "executing"

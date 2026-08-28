@@ -38,6 +38,7 @@ class OpenRouterProvider(BaseProvider):
             self._client = AsyncOpenAI(
                 api_key=key.get_secret_value(),
                 base_url=self.settings.openrouter_base_url,
+                timeout=60.0,
             )
         return self._client
 

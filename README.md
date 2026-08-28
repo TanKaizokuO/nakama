@@ -7,6 +7,7 @@
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-green.svg?style=flat-square)](LICENSE)
 [![Framework: LangGraph](https://img.shields.io/badge/framework-LangGraph-orange.svg?style=flat-square)](https://github.com/langchain-ai/langgraph)
 [![CLI: Typer](https://img.shields.io/badge/cli-Typer-9cf.svg?style=flat-square)](https://typer.tiangolo.com)
+[![Version: 0.4.0](https://img.shields.io/badge/version-0.4.0-brightgreen.svg?style=flat-square)](pyproject.toml)
 
 ---
 
@@ -35,32 +36,59 @@
 *   ⚡ **Early-Stop Execution**: Evaluates goal satisfaction after every single tool call. If the target condition is met, it halts immediately, bypassing costly nodes to minimize API overhead.
 *   🔍 **Workspace Understanding**: Automatically scans repository structures, extracts code symbols (classes, functions, methods, imports) via AST parsing, models dependencies using directed graphs, and runs change impact analysis.
 *   🧠 **Long-Term Memory**: Semantically indexes goals, failures, resolutions, and preferences using SQLite and ChromaDB. It retrieves past experiences to drive planning, guide failure prevention, and enforce custom formatting/testing rules.
-*   📱 **Multi-Channel Interface**: Operates in your terminal (via a beautiful interactive Typer/Rich UI) or remotely via Telegram Bot integration.
+*   🤖 **Multi-Agent Architecture**: A `SupervisorAgent` dynamically decomposes goals and dispatches specialized agents (Coder, Tester, Security, Retriever, Reviewer, Verifier) concurrently, with telemetry and fallback scheduling.
+*   🔌 **MCP Integration**: Connects to any Model Context Protocol (MCP) server at startup, discovers tools automatically, handles name conflicts, and injects them seamlessly into the agent's tool registry.
+*   🎙️ **Voice Mode**: Hands-free voice interaction powered by Whisper (STT) and ElevenLabs (TTS), routing spoken commands to Ask, Plan, or Agent workflows.
+*   🌐 **Web Interface**: A FastAPI/Uvicorn-powered browser dashboard with session authentication — launch via `nakama_kun web`.
+*   📚 **RAG Subsystem**: Full document indexing, vector store management, embedding search, and context retrieval for grounded responses.
+*   📱 **Multi-Channel Interface**: Operates in your terminal (via a beautiful interactive Typer/Rich UI), remotely via Telegram Bot integration, or through the browser-based web UI.
 
 ---
 
 ## 🏗️ Architecture & Agent Workflow
 
-Nakama-kun orchestrates tasks using a structured pipeline built on **LangGraph**. The workflow comprises five main phases that form a loop:
+Nakama-kun orchestrates tasks using a structured pipeline built on **LangGraph**. In **Agent Mode**, a `SupervisorAgent` manages a pool of specialized sub-agents:
+
+```mermaid
+graph TD
+    Start([User Request]) --> Supervisor[SupervisorAgent]
+
+    Supervisor --> Retriever[RetrieverAgent]
+    Supervisor --> Coder[CoderAgent]
+    Supervisor --> Tester[TestAgent]
+    Supervisor --> Security[SecurityAgent]
+    Supervisor --> Verifier[VerifierAgent]
+    Supervisor --> Reviewer[ReviewerAgent]
+
+    Retriever --> Supervisor
+    Coder --> Supervisor
+    Tester --> Supervisor
+    Security --> Supervisor
+    Verifier --> Supervisor
+    Reviewer -- Approved --> FinalResponse[Grounded Report]
+    Reviewer -- Rejected --> Supervisor
+```
+
+### Classic Linear Pipeline (Single-Agent Mode)
 
 ```mermaid
 graph TD
     Start([User Request]) --> Planner[1. Planner Node]
     Planner --> Executor[2. Executor Node]
     Executor --> Router{Tool Executed Successfully?}
-    
+
     Router -- Yes / No Mutations --> EarlyStop{Goal Satisfied?}
     Router -- Error / Mutation Attempt --> RetryMemory[Retry Memory Log]
-    
+
     EarlyStop -- Yes --> FinalResponse[5. Final Response Node]
     EarlyStop -- No --> Verifier[3. Verifier Node]
-    
+
     Verifier -- Test/File Check Success --> Reviewer[4. Reviewer Node]
     Verifier -- Check Failure --> RetryMemory
-    
+
     Reviewer -- Approved --> FinalResponse
     Reviewer -- Rejected --> RetryMemory
-    
+
     RetryMemory --> Planner
     FinalResponse --> End([Grounded Response])
 ```
@@ -81,7 +109,12 @@ graph TD
 | **Safety Guards / Permissions** | ✅ (Retrieval Guard) | ❌ (None) | ⚠️ (Basic Path Validation) |
 | **Failure Memorization** | ✅ (Retry Memory) | ❌ (Hallucinates Loops) | ⚠️ (Limited Context History) |
 | **Evidence Grounding** | ✅ (Immutable Log) | ❌ (High Hallucinations) | ❌ (Unstructured Output) |
+| **Multi-Agent Orchestration** | ✅ (Supervisor + Specialists) | ❌ (None) | ⚠️ (Basic Chaining) |
+| **MCP Tool Integration** | ✅ (Dynamic Discovery) | ❌ (None) | ❌ (None) |
+| **Voice Interface** | ✅ (Whisper + ElevenLabs) | ❌ (None) | ❌ (None) |
+| **Web Interface** | ✅ (FastAPI Dashboard) | ⚠️ (Basic Markdown) | ❌ (CLI-only) |
 | **TUI Interface** | ✅ (Rich/Questionary) | ⚠️ (Basic Markdown) | ❌ (CLI-only) |
+| **RAG / Semantic Search** | ✅ (ChromaDB + Embeddings) | ❌ (None) | ⚠️ (Basic) |
 
 ---
 
@@ -96,6 +129,14 @@ graph TD
 | **LLM Access** | OpenRouter | Multi-model routing (Claude 3.5, GPT-4o, etc.) |
 | **Config** | Pydantic Settings | Environment and safety rule configurations |
 | **Database** | SQLite | Persistent conversation histories and memory |
+| **Vector Store** | ChromaDB | Semantic indexing, embedding search, and RAG retrieval |
+| **Embeddings** | sentence-transformers | Local embedding generation for RAG and memory |
+| **MCP** | mcp SDK | Model Context Protocol server connection and tool discovery |
+| **Web Server** | FastAPI + Uvicorn | Browser-based agent dashboard |
+| **Dependency Graph** | NetworkX | File/symbol dependency analysis and change impact |
+| **Speech-to-Text** | Whisper (OpenAI) | Voice input transcription |
+| **Text-to-Speech** | ElevenLabs | Voice output synthesis |
+| **Telegram** | python-telegram-bot | Remote bot interaction channel |
 | **Testing** | Pytest | Test suite runner and verification parser |
 | **Package Manager** | uv | Ultra-fast dependency resolution and virtual environments |
 
@@ -135,8 +176,10 @@ cp .env.example .env
 Open `.env` and fill in your keys:
 ```ini
 OPENROUTER_API_KEY="your-openrouter-key"
-TELEGRAM_BOT_TOKEN="your-telegram-bot-token" # Optional, for Telegram Bot mode
+TELEGRAM_BOT_TOKEN="your-telegram-bot-token"    # Optional, for Telegram Bot mode
 DATABASE_URL="sqlite:///nakama_memory.db"
+ELEVENLABS_API_KEY="your-elevenlabs-key"         # Optional, for Voice Mode TTS
+OPENAI_API_KEY="your-openai-key"                 # Optional, for Whisper STT
 ```
 
 ---
@@ -149,25 +192,49 @@ Launch the Nakama-kun interactive Terminal Dashboard:
 uv run nakama_kun wakeup
 ```
 
+Launch the browser-based Web Interface:
+
+```bash
+uv run nakama_kun web
+```
+
 ### Execution Modes
 
 #### 💬 Ask Mode
-A lightweight, non-mutating chat interface for asking quick coding questions, searching code semantics, or explaining files.
+A lightweight, non-mutating chat interface for asking quick coding questions, searching code semantics, or explaining files. RAG context is automatically retrieved and injected.
 
 #### 📝 Plan Mode
 Allows you to feed a complex prompt and receive a structured markdown checklist detailing the steps required to achieve it. Does not execute modifying tools.
 
 #### 🤖 Agent Mode
-The full autonomous agent execution graph. You define a goal, and Nakama-kun plans, writes code, tests, and validates results until the goal is fully achieved.
+The full autonomous agent execution graph. You define a goal, and Nakama-kun plans, writes code, tests, and validates results until the goal is fully achieved. In **multi-agent mode**, a `SupervisorAgent` orchestrates a team of specialists.
 
-#### 🗄️ Memory Manager
-Allows inspecting and purging persistent database state:
+#### 🎙️ Voice Mode
+Hands-free voice interaction. Speak your goal; Nakama-kun transcribes it (Whisper STT), routes it to Ask/Plan/Agent, and speaks the result back (ElevenLabs TTS).
+
+#### 🌐 Web Interface
+A browser-based FastAPI dashboard with token-based session authentication. Auto-opens in your browser on startup.
+
+### Management Commands
+
 ```bash
 # Inspect existing conversation sessions
 uv run nakama_kun memory inspect
 
 # Reset all persistent SQLite tables
 uv run nakama_kun memory clear
+
+# Manage RAG document index
+uv run nakama_kun rag --help
+
+# Manage MCP server connections
+uv run nakama_kun mcp --help
+
+# Analyze workspace structure
+uv run nakama_kun explain
+
+# List directory contents
+uv run nakama_kun list-directory ./src
 ```
 
 ---
@@ -178,20 +245,99 @@ uv run nakama_kun memory clear
 nakama_kun/
 ├── src/
 │   └── nakama_kun/
-│       ├── main.py              # Application entry point
+│       ├── main.py              # Application entry point & Typer command registration
 │       ├── cli/                 # Typer command line interfaces
-│       ├── core/                # Constants and core structures
-│       ├── ui/                  # Rich TUI helpers and menus
-│       ├── ai/                  # LLM Prompts, services, and models
-│       ├── orchestration/       # LangGraph Nodes and workflows
-│       ├── tools/               # File, Command, and RAG tools
-│       ├── memory/              # SQLite persistent storage
+│       ├── commands/            # Sub-command implementations
+│       ├── core/                # Constants, enums, and core structures
+│       ├── config/              # Pydantic settings (voice, MCP, RAG, etc.)
+│       ├── ui/                  # Rich TUI helpers, menus, and banners
+│       ├── ai/                  # LLM prompts, services, and message models
+│       ├── agents/              # Specialized agents (Coder, Tester, Security,
+│       │                        #   Retriever, Reviewer, Verifier, Supervisor)
+│       ├── orchestration/       # LangGraph nodes and workflow graphs
+│       ├── modes/               # Ask, Plan, Agent, Voice mode runners
+│       ├── tools/               # File, Command, and workspace tools
+│       ├── mcp/                 # MCP client, manager, registry, and tool bridge
+│       ├── rag/                 # Document indexer, vector store, embeddings,
+│       │                        #   and retriever
+│       ├── memory/              # SQLite persistent storage and experience retrieval
+│       ├── workspace/           # AST symbol indexing, dependency graphs,
+│       │                        #   and architecture analysis
 │       ├── safety/              # Diff validation, path-escaping, and rollbacks
-│       └── telegram/            # Bot handler and integration layer
+│       ├── voice/               # Whisper STT, ElevenLabs TTS, recorder, player
+│       ├── web/                 # FastAPI dashboard app and session auth
+│       ├── telegram/            # Bot handler and integration layer
+│       └── utils/               # Telemetry, logging, and shared utilities
 ├── tests/                       # Automated test suites
-├── pyproject.toml               # Poetry/UV build specification
+├── docs/                        # Additional documentation
+├── pyproject.toml               # UV build specification
 ├── README.md
 └── uv.lock
+```
+
+---
+
+## 🤖 Multi-Agent Architecture
+
+Nakama-kun v0.4.0 introduces a full multi-agent system powered by a `SupervisorAgent` that dynamically decomposes goals and schedules specialized agents in real time.
+
+### Agent Roster
+
+| Agent | Role | Capabilities |
+| :--- | :--- | :--- |
+| **SupervisorAgent** | Orchestrator | Goal decomposition, task delegation, telemetry, fallback scheduling |
+| **RetrieverAgent** | Information Gathering | Semantic search, file reading, RAG retrieval, workspace scanning |
+| **CoderAgent** | Code Generation | File writing, refactoring, multi-file edits, diff application |
+| **TestAgent** | Quality Assurance | Pytest execution, test coverage, failure parsing |
+| **SecurityAgent** | Security Auditing | Vulnerability detection, blocked-action enforcement |
+| **VerifierAgent** | Validation | File existence checks, compile checks, behavior verification |
+| **ReviewerAgent** | Code Review | Implementation sanity, retrieval grounding, approval/rejection |
+
+### Supervisor Telemetry
+
+The `SupervisorAgent` continuously tracks:
+- **Agent Utilization**: Run counts per agent.
+- **Task Latency**: Duration of each agent invocation.
+- **Failure Rates**: Failed runs per agent, updated after every delegation.
+- **Delegation History**: Full chronological log of which agent was called when.
+
+---
+
+## 🔌 Model Context Protocol (MCP) Support
+
+Nakama-kun connects to external MCP servers at startup, automatically discovering and registering their tools into the agent's tool registry.
+
+### How It Works
+1. MCP server configs are loaded from `~/.config/nakama_kun/mcp_servers.json` (or workspace-level config).
+2. `MCPManager` connects to each server asynchronously; failures are logged but don't halt startup.
+3. Tools are discovered, name-conflict-resolved (prefixed with `mcp_<server>_`), and injected into the `ToolRegistry`.
+4. Any agent can call MCP tools exactly like built-in tools — with optional per-call approval gating.
+
+### MCP Commands
+```bash
+# List connected MCP servers and their tools
+uv run nakama_kun mcp list
+
+# Check health of all configured MCP servers
+uv run nakama_kun mcp health
+```
+
+---
+
+## 🎙️ Voice Mode
+
+Nakama-kun supports fully hands-free voice interaction via a pluggable STT/TTS pipeline.
+
+### Pipeline
+1. **Record**: Microphone audio is captured for up to 15 seconds.
+2. **Transcribe**: Audio is transcribed to text using **OpenAI Whisper**.
+3. **Route**: The transcribed goal is routed to Ask, Plan, or Agent Mode.
+4. **Speak**: The response is synthesized sentence-by-sentence via **ElevenLabs TTS** and played back.
+
+### Configuration (`VoiceSettings`)
+```ini
+VOICE_AUDIO_DEVICE_INDEX=0           # Microphone device index
+ELEVENLABS_VOICE_ID="your-voice-id"  # ElevenLabs voice to use
 ```
 
 ---
@@ -219,6 +365,30 @@ Nakama-kun integrates a comprehensive understanding layer that analyzes codebase
   - Core components and their relationships.
   - Active workspace tools and flow paths.
 - **Prompt Injection**: The `PlannerContextBuilder` injects relevant symbol locations, module ownership, and potential impact vectors directly into the Planner agent's context.
+
+---
+
+## 📚 RAG Subsystem
+
+Nakama-kun ships a full Retrieval-Augmented Generation pipeline that indexes your codebase and documents for grounded, evidence-backed responses.
+
+### Components
+- **Indexer** (`rag/indexer.py`): Scans and chunks documents from the workspace, optionally parsing PDFs (`pypdf`).
+- **Embeddings** (`rag/embeddings.py`): Generates dense embeddings using local `sentence-transformers` models.
+- **Vector Store** (`rag/vector_store.py`): Persists embeddings to ChromaDB (`.nakama_rag/`).
+- **Retriever** (`rag/retriever.py`): Performs ranked semantic search and formats context for prompt injection.
+
+### RAG Commands
+```bash
+# Index the current workspace for RAG
+uv run nakama_kun rag index
+
+# Search indexed documents
+uv run nakama_kun rag search "query"
+
+# Clear the RAG vector store
+uv run nakama_kun rag clear
+```
 
 ---
 
@@ -265,6 +435,9 @@ Instead of exploring endlessly after the goal is already met:
 - **CODE_REVIEW**: Runs when files are modified. Reviews implementation sanity, styling issues, and test execution reports.
 - **RETRIEVAL_REVIEW**: Runs on retrieval queries. Ensures no redundant mutations were made, all information matches the immutable evidence store, and files are not hallucinated.
 
+### 4. MCP Approval Gating
+MCP tool calls can be configured to require explicit user approval before execution, preventing unintended side effects from external tool calls.
+
 ---
 
 ## 🗺️ Roadmap
@@ -277,10 +450,15 @@ Instead of exploring endlessly after the goal is already met:
 - [x] **Phase 6: Persistence & Memory** (SQLite interaction storing conversations).
 - [x] **Phase 7: Telegram Channel** (Remote interaction capability).
 - [x] **Phase 8: Retrieval Guardrails & Early Termination** (Enforcing mutation blocks, early stop, and review separation).
-- [ ] **Phase 9: Multi-Agent Architectures** (Specialized coder/tester/retrieval workflows operating concurrently).
-- [ ] **Phase 10: Model Context Protocol (MCP) Support** (Enabling external tools and workspace integrations).
+- [x] **Phase 9: Multi-Agent Architectures** (SupervisorAgent orchestrating Coder, Tester, Security, Retriever, Reviewer, and Verifier agents with telemetry).
+- [x] **Phase 10: Model Context Protocol (MCP) Support** (Dynamic MCP server connections, tool discovery, conflict resolution, and approval gating).
 - [x] **Phase 11: Workspace Understanding** (AST symbol parsing, indexing, dependency graphs, and change impact analysis).
 - [x] **Phase 12: Long-Term Memory & Experience-Driven Planning** (Structured SQLite & ChromaDB semantic indexing, ranked retrieval, failure prevention, preference learning, and feedback loops).
+- [x] **Phase 13: RAG Subsystem** (Document indexing, vector store, embedding search, and context retrieval).
+- [x] **Phase 14: Voice Mode** (Whisper STT + ElevenLabs TTS hands-free interface routing to Ask/Plan/Agent workflows).
+- [x] **Phase 15: Web Interface** (FastAPI/Uvicorn browser dashboard with session token authentication).
+- [ ] **Phase 16: Streaming Agent Responses** (Real-time token streaming to both TUI and Web UI).
+- [ ] **Phase 17: Multi-Workspace Support** (Manage and switch between multiple project roots).
 
 ---
 

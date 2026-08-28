@@ -32,8 +32,24 @@ def route_from_supervisor(state: AgentState) -> str | list[str]:
         logger.warning("[LangGraph] Supervisor marked task as failed. Routing to final response.")
         return "final_response"
 
-    # Get the latest supervisor scheduling decisions
+    # Limit retries to 3 attempts to prevent infinite agent loops
+    retry_count = state.get("retry_count", 0)
+    if retry_count >= 3:
+        logger.warning("[LangGraph] Retry limit reached in route_from_supervisor. Forcing final_response.")
+        return "final_response"
+
+    # Check for reviewer rejection cycle:
     history = state.get("agent_history") or []
+    recent_reviewer_rejections = sum(
+        1 for h in history[-6:]
+        if h.get("agent") == "ReviewerAgent" 
+        and h.get("handoff", {}).get("approved") is False
+    )
+    if recent_reviewer_rejections >= 2:
+        logger.warning("[LangGraph] Reviewer rejection loop detected in route_from_supervisor. Forcing final_response.")
+        return "final_response"
+
+    # Get the latest supervisor scheduling decisions
     next_agents = []
     for h in reversed(history):
         if h.get("agent") == "SupervisorAgent":
@@ -175,6 +191,16 @@ def wrap_node_with_telemetry(node_name: str, node_func: Any) -> Any:
     return wrapper
 
 
+class ConfiguredStateGraph(StateGraph):
+    """Subclass of StateGraph that automatically sets a default recursion limit of 20 when compiled."""
+    def compile(self, *args, **kwargs) -> Any:
+        compiled = super().compile(*args, **kwargs)
+        if not hasattr(compiled, "config") or compiled.config is None:
+            compiled.config = {}
+        compiled.config["recursion_limit"] = 20
+        return compiled
+
+
 def build_agent_graph(
     chat_service: ChatService,
     planner_service: PlannerService,
@@ -183,7 +209,7 @@ def build_agent_graph(
     workspace_root: str | None = None,
 ) -> Any:
     """Build and return compiled StateGraph workflow for Agent execution."""
-    workflow = StateGraph(AgentState)
+    workflow = ConfiguredStateGraph(AgentState)
 
     # 1. Create nodes
     planner_agent_node: Any = make_planner_agent_node(chat_service, tool_registry)

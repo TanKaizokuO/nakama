@@ -18,7 +18,6 @@ wheels/
 .venv
 venv/
 env/
-prompts/
 
 # uv lock file (optional — commit if you want reproducible installs)
 # uv.lock

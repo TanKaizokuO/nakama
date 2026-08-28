@@ -249,7 +249,12 @@ class AgentMode(BaseMode):
         from nakama_kun.orchestration.nodes import RESEARCH_THRESHOLD
         from nakama_kun.orchestration.workflow import build_agent_graph
         from nakama_kun.rag import get_retriever
-        from nakama_kun.utils.telemetry import TelemetryCollector
+        from nakama_kun.utils.telemetry import (
+            TelemetryCollector,
+            request_id_ctx,
+            request_start_time_ctx,
+            session_id_ctx,
+        )
 
         task_id = str(uuid.uuid4())
         repo = get_memory_repository()

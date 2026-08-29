@@ -76,7 +76,7 @@ All 129 test cases in the test suite pass successfully, with zero warnings:
 ```
 ============================= test session starts ==============================
 platform linux -- Python 3.12.12, pytest-9.0.3, pluggy-1.6.0
-rootdir: /home/tankaizokuo/Code/TanClaw
+rootdir: ~/Code/TanClaw
 configfile: pyproject.toml
 plugins: cov-7.1.0, anyio-4.13.0, langsmith-0.8.15
 collected 129 items

@@ -6,9 +6,9 @@ This document catalogs every core tool in Nakama-kun, detailing parameters, sche
 
 ## 1. Tool Lifecycle and Registry Flow
 
-1. **Discovery & Registration**: During startup, [build_default_registry](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/tools/__init__.py) instantiates and registers the six core local tools into [ToolRegistry](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/tools/registry.py). The `MCPManager` connects configured stdio servers and registers external tools.
-2. **Tool Selection Optimization**: Prior to calling, the `CoderAgent` routes parameters through [ToolSelectionLayer](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/tools/selection.py) to clean redundant calls and filter parameters.
-3. **Dispatch**: The [ToolRouter](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/tools/router.py) maps the LLM tool-call JSON string, validates input keys against Pydantic definitions, performs **RETRIEVAL-mode mutating safety checks**, and executes the tool.
+1. **Discovery & Registration**: During startup, [build_default_registry](../src/nakama_kun/tools/__init__.py) instantiates and registers the six core local tools into [ToolRegistry](../src/nakama_kun/tools/registry.py). The `MCPManager` connects configured stdio servers and registers external tools.
+2. **Tool Selection Optimization**: Prior to calling, the `CoderAgent` routes parameters through [ToolSelectionLayer](../src/nakama_kun/tools/selection.py) to clean redundant calls and filter parameters.
+3. **Dispatch**: The [ToolRouter](../src/nakama_kun/tools/router.py) maps the LLM tool-call JSON string, validates input keys against Pydantic definitions, performs **RETRIEVAL-mode mutating safety checks**, and executes the tool.
 
 ---
 

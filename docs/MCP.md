@@ -29,7 +29,7 @@ graph LR
 
 ## 2. Server Configuration and Lifecycle
 
-Server definitions are configured in `mcp_config.json` or `mcp.yaml` and loaded via [MCPSettings](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/config/mcp.py). The server connection status is tracked using the `MCPServerStatus` enum (STARTING, CONNECTED, DISCONNECTED, ERROR).
+Server definitions are configured in `mcp_config.json` or `mcp.yaml` and loaded via [MCPSettings](../src/nakama_kun/config/mcp.py). The server connection status is tracked using the `MCPServerStatus` enum (STARTING, CONNECTED, DISCONNECTED, ERROR).
 
 ```mermaid
 stateDiagram-v2
@@ -48,7 +48,7 @@ stateDiagram-v2
 
 ## 3. Tool Discovery and Namespace Registration
 
-Namespace registration is managed by [MCPManager](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/mcp/manager.py):
+Namespace registration is managed by [MCPManager](../src/nakama_kun/mcp/manager.py):
 
 ```mermaid
 sequenceDiagram

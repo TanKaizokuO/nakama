@@ -6,7 +6,7 @@ Nakama-kun features a localized RAG system that indexes workspace files, archite
 
 ## 1. RAG Indexing Pipeline
 
-The indexing pipeline is coordinated by [Indexer](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/rag/indexer.py):
+The indexing pipeline is coordinated by [Indexer](../src/nakama_kun/rag/indexer.py):
 
 ```mermaid
 graph TD
@@ -23,7 +23,7 @@ graph TD
 ```
 
 ### Chunking strategy
-- Text is split into chunks of **800 to 1,200 characters** with an overlap of **100 to 200 characters** (refer to `chunk_text` in [indexer.py](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/rag/indexer.py)).
+- Text is split into chunks of **800 to 1,200 characters** with an overlap of **100 to 200 characters** (refer to `chunk_text` in [indexer.py](../src/nakama_kun/rag/indexer.py)).
 - **Section & Heading Alignment**: If the parser identifies a Markdown heading (`#`, `##`, `###`), it flushes the active chunk buffer early to keep sections coherent.
 - **Symbol Extraction**: The chunker uses regular expressions to detect class and function definitions (e.g. `def `, `class `) within Python files, appending them to the chunk's metadata.
 
@@ -32,20 +32,20 @@ graph TD
 ## 2. Embedding and Vector Storage
 
 ### Embedding Providers
-Nakama-kun implements a provider-agnostic `EmbeddingProvider` interface (refer to [embeddings.py](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/rag/embeddings.py)):
+Nakama-kun implements a provider-agnostic `EmbeddingProvider` interface (refer to [embeddings.py](../src/nakama_kun/rag/embeddings.py)):
 1. **BGE-M3 (Default)**: Dimension `1024`. Invokes `sentence-transformers` locally. Falls back to a deterministic MD5 hashing unit vectorizer if offline or missing dependencies.
 2. **OpenAI**: Connects to the configured OpenAPI or OpenRouter embeddings endpoint (e.g. `text-embedding-3-small`).
 3. **ONNX MiniLM**: Dimension `384`. Uses ONNX runtime for lightweight local tokenization.
 
 ### Vector Storage
-- Backed by **ChromaDB** persistent storage (implemented in [vector_store.py](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/rag/vector_store.py)).
+- Backed by **ChromaDB** persistent storage (implemented in [vector_store.py](../src/nakama_kun/rag/vector_store.py)).
 - Indexes document chunks along with metadata: `source_path`, `source_type` (file, test, readme, memory event), and `symbol_names`.
 
 ---
 
 ## 3. Retrieval Pipeline & Context Construction
 
-When a query is dispatched to the [Retriever](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/rag/retriever.py):
+When a query is dispatched to the [Retriever](../src/nakama_kun/rag/retriever.py):
 
 ```mermaid
 sequenceDiagram

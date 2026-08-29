@@ -59,7 +59,7 @@ The reviewer receives this complete historical log, allowing it to approve tasks
 ## Part 3: System Verification & Test Results
 
 The new Evidence Store implementation has been validated using unit and integration tests.
-- **Test Suite**: [test_evidence_store.py](file:///home/tankaizokuo/Code/TanClaw/tests/test_evidence_store.py)
+- **Test Suite**: [test_evidence_store.py](file://~/Code/TanClaw/tests/test_evidence_store.py)
   - `test_evidence_store_basic_build`: Confirms that `build_evidence_store` successfully extracts tool outputs, file validation checks (both physical and read-time), command outputs, and test results.
   - `test_verifier_node_populates_evidence_store`: Checks that the verifier node correctly adds `evidence_store` to the returned state dictionary.
   - `test_reviewer_node_receives_evidence_store`: Verifies that the reviewer's prompt is enriched with historical evidence from the store, and instructions are provided to avoid rejections for temporary files.

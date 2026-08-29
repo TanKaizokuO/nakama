@@ -18,18 +18,18 @@ graph TD
 ```
 
 ### A. Directory traversal & Snapshot
-- Filesystem scanning is handled by `DirectoryScanner` (refer to [scanner.py](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/workspace/scanner.py)):
+- Filesystem scanning is handled by `DirectoryScanner` (refer to [scanner.py](../src/nakama_kun/workspace/scanner.py)):
   - Iterates through directories, pruning paths matching `ignored_dirs` (e.g. `.git`, `.venv`, `.pytest_cache`, `node_modules`, `.rag`).
   - Limits traversal to `5000` files to prevent hangs on large directories.
   - Constructs `ProjectSnapshot` saving entry points (`main.py`, `app.py`), dependencies, and test file distributions to `.workspace/workspace_snapshot.json`.
 
 ### B. AST Symbol Indexing
-- Python source file symbols are extracted using `SymbolIndexService` (refer to [symbol_index_service.py](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/workspace/symbol_index_service.py)):
+- Python source file symbols are extracted using `SymbolIndexService` (refer to [symbol_index_service.py](../src/nakama_kun/workspace/symbol_index_service.py)):
   - Traverses Python files, checking modification times (`mtime`) against `symbol_index.json` to invalidate modified nodes.
-  - Passes updated sources through `PythonSymbolExtractor` (refer to [symbol_extractor.py](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/workspace/symbol_extractor.py)), using Python's standard `ast` module to index class names, functions, and method declarations with their line locations.
+  - Passes updated sources through `PythonSymbolExtractor` (refer to [symbol_extractor.py](../src/nakama_kun/workspace/symbol_extractor.py)), using Python's standard `ast` module to index class names, functions, and method declarations with their line locations.
 
 ### C. Dependency Graph Construction
-- Relationships are modeled using `ImpactAnalyzer` (refer to [impact_analyzer.py](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/workspace/impact_analyzer.py)):
+- Relationships are modeled using `ImpactAnalyzer` (refer to [impact_analyzer.py](../src/nakama_kun/workspace/impact_analyzer.py)):
   - Uses a directed graph `DiGraph` (`networkx`) representing import dependencies between workspace modules.
   - Edge representations denote *import* pathways (Node A imports Node B).
 

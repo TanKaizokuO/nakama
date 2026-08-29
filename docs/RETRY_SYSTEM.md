@@ -6,7 +6,7 @@ Nakama-kun implements a self-correcting feedback loop. When a task execution fai
 
 ## 1. The Refinement Loop
 
-The retry cycle is initiated by the [ReviewerAgent](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/agents/reviewer.py) and routed by conditional edges in the [StateGraph](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/orchestration/workflow.py):
+The retry cycle is initiated by the [ReviewerAgent](../src/nakama_kun/agents/reviewer.py) and routed by conditional edges in the [StateGraph](../src/nakama_kun/orchestration/workflow.py):
 
 ```mermaid
 graph TD
@@ -27,7 +27,7 @@ graph TD
 
 ## 2. Structured Retry Context: `RetryMemory`
 
-During a retry, standard LLMs often repeat previous strategies if they do not know what went wrong. Nakama-kun solves this using a dedicated `RetryMemory` model stored in the state (refer to [state.py](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/orchestration/state.py)):
+During a retry, standard LLMs often repeat previous strategies if they do not know what went wrong. Nakama-kun solves this using a dedicated `RetryMemory` model stored in the state (refer to [state.py](../src/nakama_kun/orchestration/state.py)):
 
 ```python
 class RetryMemory(TypedDict):

@@ -101,23 +101,6 @@ graph TD
 
 ---
 
-## 📊 Feature Comparison
-
-| Feature / Capability | Nakama-kun | Standard LLM Wrapper | Legacy Code Agents |
-| :--- | :---: | :---: | :---: |
-| **Verification Loop** | ✅ (Automatic) | ❌ (None) | ⚠️ (Manual Tests Only) |
-| **Safety Guards / Permissions** | ✅ (Retrieval Guard) | ❌ (None) | ⚠️ (Basic Path Validation) |
-| **Failure Memorization** | ✅ (Retry Memory) | ❌ (Hallucinates Loops) | ⚠️ (Limited Context History) |
-| **Evidence Grounding** | ✅ (Immutable Log) | ❌ (High Hallucinations) | ❌ (Unstructured Output) |
-| **Multi-Agent Orchestration** | ✅ (Supervisor + Specialists) | ❌ (None) | ⚠️ (Basic Chaining) |
-| **MCP Tool Integration** | ✅ (Dynamic Discovery) | ❌ (None) | ❌ (None) |
-| **Voice Interface** | ✅ (Whisper + ElevenLabs) | ❌ (None) | ❌ (None) |
-| **Web Interface** | ✅ (FastAPI Dashboard) | ⚠️ (Basic Markdown) | ❌ (CLI-only) |
-| **TUI Interface** | ✅ (Rich/Questionary) | ⚠️ (Basic Markdown) | ❌ (CLI-only) |
-| **RAG / Semantic Search** | ✅ (ChromaDB + Embeddings) | ❌ (None) | ⚠️ (Basic) |
-
----
-
 ## 🛠️ Technology Stack
 
 | Layer | Technology | Role |
@@ -155,8 +138,8 @@ Clone the repository and install the project along with its dependencies:
 
 ```bash
 # Clone the repository
-git clone https://github.com/your-username/Nakama-Kun.git
-cd Nakama-Kun
+git clone https://github.com/TanKaizokuO/nakama_kun.git
+cd nakama_kun
 
 # Create a virtual environment and sync dependencies
 uv sync --dev

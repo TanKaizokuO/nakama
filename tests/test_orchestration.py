@@ -247,8 +247,12 @@ async def test_final_response_node(mock_chat_service: MagicMock) -> None:
     }
 
     result = await final_response_node(state)
-    assert result["final_response"] == "Summary of operations."
-    assert result["status"] == "done"
+    # Incoming status "done" is ignored: nothing was written, so the evidence
+    # gate decides "incomplete"; the model text is kept as labelled commentary.
+    assert result["final_response"].startswith("## Outcome: incomplete")
+    assert "### Model commentary (not verified" in result["final_response"]
+    assert "Summary of operations." in result["final_response"]
+    assert result["status"] == "incomplete"
 
 
 def test_build_agent_graph(

@@ -445,6 +445,59 @@ def _extract_paths_from_arguments(arguments: dict[str, Any] | str) -> list[str]:
     return paths
 
 
+_EXIT_CODE_TEXT_RE = re.compile(r"Exit code:\s*(-?\d+)")
+
+
+def parse_command_result(
+    arguments: dict[str, Any] | str, tool_success: bool, content: str
+) -> CommandResult:
+    """Normalise one ``run_command`` tool result into a :class:`CommandResult`.
+
+    The process exit code is authoritative: parsed test output can turn an
+    exit-code-0 run into a failure (failed or zero collected tests), but it can
+    never turn a nonzero exit into a success.
+    """
+    args: Any = arguments
+    if isinstance(arguments, str):
+        try:
+            args = json.loads(arguments)
+        except json.JSONDecodeError:
+            args = {}
+    cmd = str(args.get("cmd", "<unknown>")) if isinstance(args, dict) else "<unknown>"
+
+    json_content = content[len("ERROR: "):] if content.startswith("ERROR: ") else content
+    exit_code: int | None = None
+    output = content
+    try:
+        data = json.loads(json_content)
+    except (json.JSONDecodeError, ValueError):
+        data = None
+    if isinstance(data, dict) and isinstance(data.get("exit_code"), int):
+        exit_code = int(data["exit_code"])
+        output = str(data.get("stdout") or "")
+        stderr_val = str(data.get("stderr") or "")
+        if stderr_val:
+            output += "\n" + stderr_val
+    else:
+        ec_match = _EXIT_CODE_TEXT_RE.search(content)
+        if ec_match:
+            exit_code = int(ec_match.group(1))
+    if exit_code is None:
+        exit_code = 0 if tool_success else 1
+
+    test_summary = parse_test_results(cmd, output)
+    cmd_success = exit_code == 0 and tool_success
+    if test_summary is not None and not test_summary["success"]:
+        cmd_success = False
+    return CommandResult(
+        cmd=cmd,
+        exit_code=exit_code,
+        stdout_snippet=output,
+        success=cmd_success,
+        test_summary=test_summary,
+    )
+
+
 def _read_file_artifact(
     path: str, workspace_root: str, previously_known: set[str]
 ) -> tuple[FileArtifact, bool]:
@@ -532,12 +585,19 @@ class VerificationLayer:
                     if extracted:
                         paths = [extracted]
 
+                snapshot = entry.get("write_snapshot")
+                existed_before = bool(
+                    isinstance(snapshot, dict)
+                    and (snapshot.get("before") or {}).get("exists")
+                )
                 for path in paths:
                     if path in seen_paths:
                         continue
                     seen_paths.add(path)
+                    # A file that existed before the write (per the snapshot
+                    # captured at the write boundary) was modified, not created.
                     artifact, was_known = _read_file_artifact(
-                        path, self._workspace_root, set()
+                        path, self._workspace_root, {path} if existed_before else set()
                     )
                     if was_known:
                         files_modified.append(artifact)
@@ -570,77 +630,11 @@ class VerificationLayer:
 
             # --- run_command: extract exit code and output ---
             elif tool_name == "run_command":
-                args = arguments if isinstance(arguments, dict) else {}
-                if isinstance(arguments, str):
-                    try:
-                        args = json.loads(arguments)
-                    except json.JSONDecodeError:
-                        args = {}
-                cmd: str = args.get("cmd", "<unknown>")
-
-                # Extract JSON payload from tool results.
-                # If tool failed, content starts with the 'ERROR: ' prefix, which is stripped here.
-                json_content = content
-                if content.startswith("ERROR: "):
-                    json_content = content[len("ERROR: "):]
-
-                is_json = False
-                exit_code = 0 if success else 1
-                stdout_val = ""
-                stderr_val = ""
-
-                try:
-                    data = json.loads(json_content)
-                    if isinstance(data, dict) and "exit_code" in data:
-                        exit_code = data["exit_code"]
-                        stdout_val = data.get("stdout", "")
-                        stderr_val = data.get("stderr", "")
-                        is_json = True
-                except Exception:
-                    pass
-
-                if is_json:
-                    combined = stdout_val
-                    if stderr_val:
-                        combined += "\n" + stderr_val
-
-                    test_summary = parse_test_results(cmd, combined)
-                    cmd_success = (exit_code == 0)
-                    if test_summary is not None:
-                        cmd_success = test_summary["success"]
-
-                    command_results.append(
-                        CommandResult(
-                            cmd=cmd,
-                            exit_code=exit_code,
-                            stdout_snippet=combined,
-                            success=cmd_success,
-                            test_summary=test_summary,
-                        )
-                    )
-                else:
-                    # Fallback to old behavior
-                    exit_code = 0 if success else 1
-                    ec_match = re.search(r"Exit code:\s*(-?\d+)", content)
-                    if ec_match:
-                        exit_code = int(ec_match.group(1))
-
-                    test_summary = parse_test_results(cmd, content)
-                    cmd_success = success
-                    if test_summary is not None:
-                        cmd_success = test_summary["success"]
-
-                    command_results.append(
-                        CommandResult(
-                            cmd=cmd,
-                            exit_code=exit_code,
-                            stdout_snippet=content,
-                            success=cmd_success,
-                            test_summary=test_summary,
-                        )
-                    )
+                cr = parse_command_result(arguments, success, content)
+                command_results.append(cr)
                 logger.debug(
-                    f"[Verification] run_command: cmd={cmd!r} exit_code={exit_code} success={command_results[-1].success} has_tests={test_summary is not None}"
+                    f"[Verification] run_command: cmd={cr.cmd!r} exit_code={cr.exit_code} "
+                    f"success={cr.success} has_tests={cr.test_summary is not None}"
                 )
 
             # --- list_files / search_files: note any paths in results ---

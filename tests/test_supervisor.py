@@ -274,9 +274,10 @@ async def test_supervisor_dynamic_routing_and_workflow(tmp_path: Path) -> None:
     }
 
     res = await graph.ainvoke(initial_state)
-    assert res["status"] == "done"
+    # No file changed on disk, so the evidence gate ends the run as incomplete.
+    assert res["status"] == "incomplete"
     assert res["active_agent"] == "SupervisorAgent"
-    assert res["final_response"] == "Final supervisor response completed successfully."
+    assert "## Outcome: incomplete" in res["final_response"]
     
     # Telemetry should be populated
     util = res["supervisor_telemetry"]["agent_utilization"]

@@ -118,4 +118,4 @@ async def test_search_vector_store_fallback_results_surfaced() -> None:
     assert "search_vector_store" in prompt
     assert "1000 video files" in prompt
     assert "RETRIEVED EVIDENCE" in prompt
-    assert result["final_response"] == "Extracted PDF content info."
+    assert result["final_response"].endswith("Extracted PDF content info.")

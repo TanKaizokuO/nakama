@@ -221,7 +221,9 @@ async def test_directory_listing_appears_in_final_response() -> None:
     assert "README.md" in prompt, "README.md must appear in the retrieval prompt"
     assert "RETRIEVED EVIDENCE" in prompt
     assert result["status"] == "done"
-    assert result["final_response"] == "The directory contains: anime.mkv, movie.mp4, notes.txt, README.md"
+    # Facts first, then the model's answer under its own heading.
+    assert result["final_response"].startswith("## Outcome: completed")
+    assert result["final_response"].endswith("The directory contains: anime.mkv, movie.mp4, notes.txt, README.md")
 
 
 # ---------------------------------------------------------------------------
@@ -265,7 +267,7 @@ async def test_file_reading_content_appears_in_final_response() -> None:
 
     assert "Hello World" in prompt, "File content must appear in the retrieval prompt"
     assert "RETRIEVED EVIDENCE" in prompt
-    assert result["final_response"] == "The file README.md contains: Hello World"
+    assert result["final_response"].endswith("The file README.md contains: Hello World")
 
 
 # ---------------------------------------------------------------------------
@@ -332,10 +334,14 @@ async def test_modification_task_uses_metrics_only_prompt() -> None:
     user_msg = next(m for m in called_messages if m.role == "user")
     prompt = user_msg.content
 
-    # Modification prompt must still contain the anti-hallucination guardrail
-    assert "You MUST only cite the files created/modified" in prompt
+    # Modification prompt carries the verified facts and forbids contradicting them
+    assert "### VERIFIED FACTS" in prompt
+    assert "do not mention files or test results that are not listed" in prompt
     assert "RETRIEVED EVIDENCE" not in prompt
-    assert result["final_response"] == "Implementation complete."
+    # The tool claimed a write, but the file is not on disk: the run failed.
+    assert result["status"] == "failed"
+    assert "/workspace/sort.py (missing)" in result["final_response"]
+    assert "Implementation complete." in result["final_response"]
 
 
 # ---------------------------------------------------------------------------

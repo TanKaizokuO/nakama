@@ -239,6 +239,7 @@ async def test_security_workflow_integration() -> None:
     res = await graph.ainvoke(initial_state)
 
     # The workflow should run to completion and record security reports/evidence
-    assert res.get("status") == "done"
+    # No file changed on disk, so the evidence gate ends the run as incomplete.
+    assert res.get("status") == "incomplete"
     assert res.get("security_report") is not None
     assert "Potential security warning" in res["security_report"].warnings

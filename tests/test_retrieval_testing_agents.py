@@ -353,8 +353,9 @@ async def test_retrieval_testing_workflow_integration(mock_chat_service: MagicMo
         }
 
         res = await graph.ainvoke(initial_state)
-        assert res["status"] == "done"
+        # No file changed on disk, so the evidence gate ends the run as incomplete.
+        assert res["status"] == "incomplete"
         assert res["active_agent"] == "SupervisorAgent"
-        assert res["final_response"] == "Final synthesis response"
+        assert "## Outcome: incomplete" in res["final_response"]
         assert "RetrieverAgent" in res["agent_outputs"]
         assert "TestAgent" in res["agent_outputs"]

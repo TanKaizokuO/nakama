@@ -12,7 +12,12 @@ from nakama_kun.ai.prompts.system_prompt import (
 )
 from nakama_kun.ai.services.chat_service import ChatService
 from nakama_kun.ai.services.planner_service import PlannerService
-from nakama_kun.orchestration.evidence import build_evidence_store
+from nakama_kun.orchestration.evidence import (
+    build_evidence_snapshot,
+    build_evidence_store,
+    render_evidence_facts,
+    render_final_report,
+)
 from nakama_kun.orchestration.goal_satisfaction import check_goal_satisfaction
 from nakama_kun.orchestration.state import AgentState, RetryMemory
 from nakama_kun.orchestration.task_classifier import (
@@ -1596,7 +1601,7 @@ def make_reviewer_agent_node(chat_service: ChatService, workspace_root: str | No
             }
 
         from nakama_kun.agents.reviewer import ReviewerAgent
-        agent = ReviewerAgent(chat_service)
+        agent = ReviewerAgent(chat_service, workspace_root=workspace_root)
         res = await agent.run(dict(state))
         return res
 
@@ -1608,140 +1613,37 @@ def make_reviewer_agent_node(chat_service: ChatService, workspace_root: str | No
 # ---------------------------------------------------------------------------
 
 
-def make_final_response_node(chat_service: ChatService) -> Callable[[AgentState], Any]:
+def make_final_response_node(
+    chat_service: ChatService, workspace_root: str | None = None
+) -> Callable[[AgentState], Any]:
     """Factory creating the Final Response Node.
 
-    Synthesizes the plan execution and outputs a friendly markdown summary.
-
-    Behaviour is **task-type aware**:
-
-    * ``MODIFICATION`` tasks use the existing metrics-only prompt so that the
-      anti-hallucination guarantee for code-generation workflows is preserved.
-    * ``RETRIEVAL`` tasks inject the full ``EvidenceStore`` content (command
-      stdout, file contents, directory listings) so that the LLM can quote
-      the actual retrieved data in its answer.
-
-    A ``try / except`` around the LLM call ensures the node never terminates
-    silently: if ``provider.generate()`` raises, a fallback response is built
-    directly from the collected evidence without an LLM call.
+    Every route to the end of the graph passes through this node, so the task
+    outcome is decided here, once, from an immutable :class:`EvidenceSnapshot`
+    (disk fingerprints plus the latest test run). The status and the facts at
+    the top of the report are rendered from that snapshot. The model is asked
+    only for commentary (for retrieval, an answer from the recorded evidence),
+    shown under its own heading; it cannot change the status, the observed
+    paths or the latest test result. Empty or structured (JSON) model output,
+    or a provider error, is discarded and the recorded tool outputs are shown
+    instead.
     """
 
     async def final_response_node(state: AgentState) -> dict[str, Any]:
         logger.info("[LangGraph] Final Response Node starting...")
         goal = state["goal"]
-        plan = state["plan"]
-        tool_results = state.get("tool_results", [])
-        verification_report = state.get("verification_report")
+        plan = state.get("plan")
         task_type = state.get("task_type") or classify_task(goal)
 
-        logger.info(f"[LangGraph] Final Response Node: task_type={task_type}")
-
-        # ------------------------------------------------------------------
-        # Always extract modification-focused metrics (used for MODIFICATION
-        # tasks and also embedded in RETRIEVAL responses for completeness).
-        # ------------------------------------------------------------------
-        files_created: list[str] = []
-        files_modified: list[str] = []
-        workspace_snapshot: list[str] = []
-        total_passed = 0
-        total_failed = 0
-        total_errors = 0
-        total_skipped = 0
-        has_tests = False
-
-        if verification_report:
-            files_created = [f.path for f in verification_report.files_created if f.exists]
-            files_modified = [f.path for f in verification_report.files_modified if f.exists]
-            workspace_snapshot = verification_report.workspace_snapshot
-
-            for cr in verification_report.command_results:
-                if cr.test_summary:
-                    has_tests = True
-                    total_passed += cr.test_summary.get("passed", 0)
-                    total_failed += cr.test_summary.get("failed", 0)
-                    total_errors += cr.test_summary.get("errors", 0)
-                    total_skipped += cr.test_summary.get("skipped", 0)
-        else:
-            # Fallback extraction from tool_results
-            seen_files: set[str] = set()
-            for r in tool_results:
-                tool_name = r.get("tool", "")
-                success = r.get("success", False)
-                arguments = r.get("arguments", {})
-
-                if tool_name == "write_file" and success:
-                    from nakama_kun.orchestration.verification import (
-                        _extract_paths_from_arguments,
-                    )
-
-                    paths = _extract_paths_from_arguments(arguments)
-                    for p in paths:
-                        if p not in seen_files:
-                            seen_files.add(p)
-                            files_created.append(p)
-
-                elif tool_name == "run_command":
-                    cmd = arguments.get("cmd", "") if isinstance(arguments, dict) else ""
-                    content = r.get("content", "")
-                    json_content = content
-                    if content.startswith("ERROR: "):
-                        json_content = content[len("ERROR: "):]
-
-                    stdout_val = json_content
-                    try:
-                        data = json.loads(json_content)
-                        if isinstance(data, dict) and "stdout" in data:
-                            stdout_val = data.get("stdout", "")
-                    except Exception:
-                        pass
-
-                    from nakama_kun.orchestration.test_parser import parse_test_results
-
-                    ts = parse_test_results(cmd, stdout_val)
-                    if ts:
-                        has_tests = True
-                        total_passed += ts.get("passed", 0)
-                        total_failed += ts.get("failed", 0)
-                        total_errors += ts.get("errors", 0)
-                        total_skipped += ts.get("skipped", 0)
-
-        # Build structured metrics block (used by MODIFICATION path and
-        # embedded as a supplementary section in RETRIEVAL responses).
-        metrics_lines = [
-            "### STRUCTURED METRICS",
-            f"- Total Tool Executions: {len(tool_results)} runs",
-            f"- Files Created ({len(files_created)}): {', '.join(files_created) if files_created else '(none)'}",
-            f"- Files Modified ({len(files_modified)}): {', '.join(files_modified) if files_modified else '(none)'}",
-        ]
-        if has_tests:
-            metrics_lines.append(
-                f"- Test Execution Summary:\n"
-                f"  - Passed: {total_passed}\n"
-                f"  - Failed: {total_failed}\n"
-                f"  - Errors: {total_errors}\n"
-                f"  - Skipped: {total_skipped}"
-            )
-        else:
-            metrics_lines.append("- Test Execution Summary: No test suites were run.")
-
-        if workspace_snapshot:
-            metrics_lines.append(f"- Workspace Snapshot ({len(workspace_snapshot)} files):")
-            for f in workspace_snapshot[:20]:
-                metrics_lines.append(f"  - {f}")
-            if len(workspace_snapshot) > 20:
-                metrics_lines.append(f"  - ... and {len(workspace_snapshot) - 20} more files")
-
-        metrics_block = "\n".join(metrics_lines)
-
-        # ------------------------------------------------------------------
-        # Branch on task_type to build the appropriate prompt.
-        # ------------------------------------------------------------------
+        snapshot = build_evidence_snapshot({**state, "task_type": task_type}, workspace_root)
+        tool_runs = len(state.get("tool_results") or [])
+        facts = f"{render_evidence_facts(snapshot)}\n- Total Tool Executions: {tool_runs} runs"
+        logger.info(
+            f"[LangGraph] Final Response Node: task_type={task_type} outcome={snapshot.outcome}"
+        )
+        evidence_block = _build_retrieval_evidence_block(state)
 
         if task_type == TASK_TYPE_RETRIEVAL:
-            # ---- RETRIEVAL path ----
-            # Inject the actual retrieved evidence so the LLM can quote it.
-            evidence_block = _build_retrieval_evidence_block(state)
-
             if evidence_block:
                 retrieval_section = (
                     "### RETRIEVED EVIDENCE\n"
@@ -1755,66 +1657,47 @@ def make_final_response_node(chat_service: ChatService) -> Callable[[AgentState]
                     "No retrieval output was captured.  Indicate that the information "
                     "could not be obtained."
                 )
-
             summary_prompt = (
                 f"The user asked for information.  Your job is to answer their question "
                 f"using ONLY the evidence collected by the agent's tools.\n\n"
                 f"User Goal: {goal}\n"
                 f"Plan Proposed: {plan.goal_summary if plan else 'None'}\n\n"
                 f"{retrieval_section}\n\n"
-                f"{metrics_block}\n\n"
+                f"### VERIFIED FACTS\n{facts}\n\n"
                 f"Instructions:\n"
                 f"- Answer the user's question directly using the RETRIEVED EVIDENCE above.\n"
                 f"- Quote or paraphrase the actual tool output — do NOT invent content.\n"
                 f"- If the evidence contains a directory listing, include the filenames.\n"
-                f"- If the evidence contains file contents, quote them.\n"
-                f"- If the evidence contains a version string, include it.\n"
-                f"- Present the answer in clear markdown.\n"
+                f"- Present the answer in clear markdown prose, not JSON.\n"
             )
-
-            logger.info("[LangGraph] Final Response Node: using RETRIEVAL prompt.")
-
         else:
-            # ---- MODIFICATION path (unchanged behaviour) ----
             summary_prompt = (
-                f"Synthesize a final report summarizing the agent's work.\n"
+                f"Write a short commentary on the agent's work.\n"
                 f"User Goal: {goal}\n"
                 f"Plan Proposed: {plan.goal_summary if plan else 'None'}\n\n"
-                f"{metrics_block}\n\n"
-                f"Create a beautiful markdown summary reporting what actions were completed. "
-                f"You MUST only cite the files created/modified and test counts listed in the structured metrics block. "
-                f"Do NOT invent, infer, or hallucinate other files, outcomes, or test metrics. "
-                f"If the metadata shows no tests ran, report that clearly."
+                f"### VERIFIED FACTS\n{facts}\n\n"
+                f"The outcome, changed files and latest test run above are shown to the user "
+                f"verbatim. Do not contradict them, and do not mention files or test results "
+                f"that are not listed. Reply in markdown prose, not JSON."
             )
-
-            logger.info("[LangGraph] Final Response Node: using MODIFICATION prompt.")
 
         messages = [
             Message(role="system", content="You are a helpful assistant reporting task results."),
             Message(role="user", content=summary_prompt),
         ]
 
-        # ------------------------------------------------------------------
-        # LLM call with failure recovery.
-        # If the LLM raises, build a plain-text fallback from raw evidence so
-        # the user always receives the retrieved information.
-        # ------------------------------------------------------------------
+        commentary: str | None
         try:
             response = await chat_service.provider.generate(messages)
-            content = response.content or ""
-            if not content:
-                logger.warning(
-                    "[LangGraph] Final Response Node: LLM returned empty content; using fallback."
-                )
-                content = _build_retrieval_fallback_response(goal, state)
+            commentary = response.content or None
         except Exception as exc:
             logger.error(
-                f"[LangGraph] Final Response Node: LLM call failed ({exc}); "
-                "building fallback response from collected evidence."
+                f"[LangGraph] Final Response Node: LLM call failed ({exc}); reporting evidence only."
             )
-            content = _build_retrieval_fallback_response(goal, state)
+            commentary = None
 
-        return {"final_response": content, "status": "done"}
+        content = render_final_report(snapshot, commentary, evidence_block)
+        return {"final_response": content, "status": snapshot.status, "evidence_snapshot": snapshot}
 
     return final_response_node
 

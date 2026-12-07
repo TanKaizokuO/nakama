@@ -5,6 +5,11 @@ from __future__ import annotations
 import re
 from typing import Any
 
+_QUIET_SUMMARY_RE = re.compile(
+    r"^\s*(no tests ran|\d+ (passed|failed|errors?|skipped|deselected|xfailed|xpassed)\b.*)"
+    r"\s+in [\d.]+s\b"
+)
+
 
 def parse_pytest_output(content: str) -> dict[str, Any] | None:
     """Parse pytest output to extract passed, failed, errors, skipped, and success."""
@@ -23,6 +28,10 @@ def parse_pytest_output(content: str) -> dict[str, Any] | None:
             or "error" in line
             or "no tests ran" in line
         ):
+            summary_text = line
+            break
+        if _QUIET_SUMMARY_RE.match(line):
+            # ``pytest -q`` prints the summary without the ==== banner.
             summary_text = line
             break
             
@@ -67,15 +76,21 @@ def parse_pytest_output(content: str) -> dict[str, Any] | None:
         else:
             errors = max(errors, 1)
 
-    success = (failed == 0 and errors == 0)
+    # "collected" counts tests that were actually collected and run or skipped.
+    # A run that collected nothing ("no tests ran") is never a success: it
+    # proves nothing about the code under test.
+    collected = passed + failed + skipped
+    success = failed == 0 and errors == 0 and collected > 0
     if "no tests ran" in summary_text:
-        success = (errors == 0)
+        collected = 0
+        success = False
 
     return {
         "passed": passed,
         "failed": failed,
         "errors": errors,
         "skipped": skipped,
+        "collected": collected,
         "success": success,
     }
 
@@ -123,12 +138,17 @@ def parse_unittest_output(content: str) -> dict[str, Any] | None:
         passed = max(0, total_tests - failed - errors - skipped)
     else:
         return None
-        
+
+    if total_tests == 0:
+        # "Ran 0 tests ... OK" is an empty run, not a success.
+        success = False
+
     return {
         "passed": passed,
         "failed": failed,
         "errors": errors,
         "skipped": skipped,
+        "collected": total_tests,
         "success": success,
     }
 

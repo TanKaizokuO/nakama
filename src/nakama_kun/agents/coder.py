@@ -293,16 +293,17 @@ class CoderAgent(BaseAgent):
                 )
                 new_messages.append(tool_result_msg)
 
-                # Record tool results
-                new_tool_results.append(
-                    {
-                        "tool": final_name,
-                        "arguments": final_arguments,
-                        "success": success,
-                        "content": content,
-                        "error": error,
-                    }
-                )
+                # Record tool results (with the write-boundary snapshot, if any)
+                tool_record: dict[str, Any] = {
+                    "tool": final_name,
+                    "arguments": final_arguments,
+                    "success": success,
+                    "content": content,
+                    "error": error,
+                }
+                if result.metadata.get("write_snapshot"):
+                    tool_record["write_snapshot"] = result.metadata["write_snapshot"]
+                new_tool_results.append(tool_record)
 
                 if success and not goal_satisfied:
                     gsr = check_goal_satisfaction(

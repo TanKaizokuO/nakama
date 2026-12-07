@@ -216,11 +216,14 @@ async def test_reviewer_agent_approved(mock_chat_service: MagicMock) -> None:
     }
 
     res = await agent.run(state)
-    assert res["reviewer_feedback"] is None
-    assert res["reviewer_route"] is None
-    assert res["status"] == "done"
+    # Approval alone cannot complete a modifying task: nothing changed on disk,
+    # so the evidence gate turns the approval into a revision request.
+    assert res["reviewer_feedback"].startswith("[REJECTED BY EVIDENCE GATE]")
+    assert "no file change was observed on disk" in res["reviewer_feedback"]
+    assert res["reviewer_route"] == "planner"
+    assert res["status"] == "planning"
     assert len(res["agent_history"]) == 1
-    assert res["agent_history"][0]["handoff"]["approved"] is True
+    assert res["agent_history"][0]["handoff"]["approved"] is False
 
 
 @pytest.mark.anyio

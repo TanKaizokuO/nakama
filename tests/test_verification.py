@@ -13,14 +13,27 @@ Covers:
 
 from __future__ import annotations
 
+import dataclasses
+import json
 import os
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from nakama_kun.ai.models.response import AIResponse
 from nakama_kun.ai.services.chat_service import ChatService
+from nakama_kun.orchestration.evidence import (
+    ARTIFACT_CREATED,
+    ARTIFACT_MISSING,
+    ARTIFACT_OVERWRITTEN,
+    ARTIFACT_REVERTED,
+    ARTIFACT_UNCHANGED,
+    EvidenceSnapshot,
+    build_evidence_snapshot,
+    fingerprint_file,
+    make_write_snapshot,
+)
 from nakama_kun.orchestration.nodes import make_reviewer_node, make_verifier_node
 from nakama_kun.orchestration.state import AgentState
 from nakama_kun.orchestration.verification import (
@@ -934,4 +947,328 @@ def test_verification_layer_failed_test_triggers_rejection(tmp_path: Path) -> No
     assert "tests failed" in signal.reason
     assert "3 passed" in signal.reason
     assert "1 errors" in signal.reason
+
+
+# ---------------------------------------------------------------------------
+# Evidence snapshot and the modifying-task success gate
+# ---------------------------------------------------------------------------
+
+
+def _write_result(path: Path, content: str) -> dict[str, object]:
+    """Really write *path* and return the tool result the router would record."""
+    before = fingerprint_file(path)
+    path.write_text(content, encoding="utf-8")
+    return {
+        "tool": "write_file",
+        "success": True,
+        "arguments": {"path": str(path), "content": content},
+        "content": f"Successfully wrote {len(content)} characters.",
+        "write_snapshot": make_write_snapshot(path, before, fingerprint_file(path)),
+    }
+
+
+def _command_result(cmd: str, exit_code: int, stdout: str) -> dict[str, object]:
+    return {
+        "tool": "run_command",
+        "success": exit_code == 0,
+        "arguments": {"cmd": cmd},
+        "content": json.dumps(
+            {"success": exit_code == 0, "exit_code": exit_code, "stdout": stdout, "stderr": ""}
+        ),
+    }
+
+
+def _gate(
+    root: Path, tool_results: list[dict[str, object]], goal: str = "Build the feature", **extra: object
+) -> EvidenceSnapshot:
+    state: dict[str, object] = {"goal": goal, "tool_results": tool_results, **extra}
+    return build_evidence_snapshot(state, str(root))
+
+
+def _states(snapshot: EvidenceSnapshot) -> dict[str, str]:
+    return {a.path: a.state for a in snapshot.artifacts}
+
+
+def test_snapshot_distinguishes_created_and_overwritten_artifacts(tmp_path: Path) -> None:
+    (tmp_path / "old.py").write_text("v1", encoding="utf-8")
+    results = [_write_result(tmp_path / "new.py", "a"), _write_result(tmp_path / "old.py", "v2")]
+
+    snap = _gate(tmp_path, results)
+
+    assert _states(snap) == {"new.py": ARTIFACT_CREATED, "old.py": ARTIFACT_OVERWRITTEN}
+    assert snap.outcome == "completed"
+    assert snap.status == "done"
+    assert snap.changed_paths == ("new.py", "old.py")
+
+
+def test_snapshot_missing_artifact_fails_the_gate(tmp_path: Path) -> None:
+    """A write the tool reported as successful, whose file is gone, is not success."""
+    results = [_write_result(tmp_path / "app.py", "x = 1")]
+    (tmp_path / "app.py").unlink()
+
+    snap = _gate(tmp_path, results)
+
+    assert _states(snap) == {"app.py": ARTIFACT_MISSING}
+    assert snap.outcome == "failed"
+    assert snap.status == "failed"
+    assert any("app.py is missing on disk" in r for r in snap.reasons)
+
+
+def test_snapshot_required_artifact_never_written_is_missing(tmp_path: Path) -> None:
+    results = [_write_result(tmp_path / "other.py", "x = 1")]
+
+    snap = _gate(tmp_path, results, required_artifacts=["wanted.py"])
+
+    assert _states(snap)["wanted.py"] == ARTIFACT_MISSING
+    assert snap.status == "failed"
+
+
+def test_snapshot_rewriting_identical_content_is_unchanged_not_success(tmp_path: Path) -> None:
+    (tmp_path / "app.py").write_text("x = 1", encoding="utf-8")
+    results = [_write_result(tmp_path / "app.py", "x = 1")]
+
+    snap = _gate(tmp_path, results, required_artifacts=["app.py"])
+
+    assert _states(snap) == {"app.py": ARTIFACT_UNCHANGED}
+    assert snap.changed_paths == ()
+    assert snap.status == "incomplete"
+    assert any("no file change was observed" in r for r in snap.reasons)
+
+
+def test_snapshot_net_reverted_write_is_distinct_from_unchanged(tmp_path: Path) -> None:
+    (tmp_path / "app.py").write_text("v1", encoding="utf-8")
+    results = [_write_result(tmp_path / "app.py", "v2"), _write_result(tmp_path / "app.py", "v1")]
+
+    snap = _gate(tmp_path, results)
+
+    assert _states(snap) == {"app.py": ARTIFACT_REVERTED}
+    assert snap.changed_paths == ()
+    assert snap.status == "incomplete"
+
+
+def test_snapshot_write_without_boundary_snapshot_proves_nothing(tmp_path: Path) -> None:
+    """A reported write with no before/after fingerprints cannot count as a change."""
+    (tmp_path / "app.py").write_text("x = 1", encoding="utf-8")
+    results: list[dict[str, object]] = [
+        {
+            "tool": "write_file",
+            "success": True,
+            "arguments": {"path": str(tmp_path / "app.py"), "content": "x = 1"},
+            "content": "ok",
+        }
+    ]
+
+    snap = _gate(tmp_path, results)
+
+    assert snap.changed_paths == ()
+    assert snap.status == "incomplete"
+
+
+def test_nonzero_exit_code_beats_passed_text(tmp_path: Path) -> None:
+    results = [
+        _write_result(tmp_path / "app.py", "x = 1"),
+        _command_result("pytest", 1, "====== 12 passed in 0.2s ======"),
+    ]
+
+    snap = _gate(tmp_path, results, goal="Write app.py and run the tests")
+
+    latest = snap.latest_validation
+    assert latest is not None
+    assert latest.exit_code == 1
+    assert latest.outcome == "failed"
+    assert snap.status == "failed"
+    assert any("latest test run failed (exit code 1)" in r for r in snap.reasons)
+
+
+def test_verification_layer_nonzero_exit_beats_passed_text(tmp_workspace: str) -> None:
+    layer = VerificationLayer(tmp_workspace)
+    state: AgentState = _make_state(
+        [_command_result("pytest", 1, "====== 12 passed in 0.2s ======")]  # type: ignore[list-item]
+    )
+
+    report = layer.run(state)
+
+    assert report.command_results[0].exit_code == 1
+    assert report.command_results[0].success is False
+
+
+@pytest.mark.parametrize(
+    ("exit_code", "stdout"),
+    [
+        (5, "no tests ran in 0.01s"),
+        (5, "collected 0 items\n\n============ no tests ran in 0.01s ============"),
+        (0, "collected 0 items\n\n============ no tests ran in 0.01s ============"),
+    ],
+)
+def test_no_tests_ran_is_not_success(tmp_path: Path, exit_code: int, stdout: str) -> None:
+    results = [
+        _write_result(tmp_path / "app.py", "x = 1"),
+        _command_result("pytest -q", exit_code, stdout),
+    ]
+
+    snap = _gate(tmp_path, results, goal="Write app.py and run the tests")
+
+    latest = snap.latest_validation
+    assert latest is not None
+    assert latest.outcome == "no_tests"
+    assert snap.outcome != "completed"
+    assert snap.status == "incomplete"
+    assert any("collected no tests" in r for r in snap.reasons)
+
+
+def test_quiet_pytest_pass_counts_as_success(tmp_path: Path) -> None:
+    """The positive control: a real passing run with a changed file completes."""
+    results = [
+        _write_result(tmp_path / "app.py", "x = 1"),
+        _command_result("pytest -q", 0, "...\n3 passed in 0.02s"),
+    ]
+
+    snap = _gate(tmp_path, results, goal="Write app.py and run the tests")
+
+    latest = snap.latest_validation
+    assert latest is not None
+    assert (latest.collected, latest.passed, latest.outcome) == (3, 3, "passed")
+    assert snap.status == "done"
+
+
+def test_tests_required_when_workspace_has_tests_but_none_ran(tmp_path: Path) -> None:
+    (tmp_path / "test_app.py").write_text("def test_a(): pass", encoding="utf-8")
+
+    snap = _gate(tmp_path, [_write_result(tmp_path / "app.py", "x = 1")])
+
+    assert snap.status == "incomplete"
+    assert any("no test run was recorded" in r for r in snap.reasons)
+
+
+def test_evidence_snapshot_is_immutable(tmp_path: Path) -> None:
+    results = [
+        _write_result(tmp_path / "app.py", "x = 1"),
+        _command_result("pytest -q", 0, "3 passed in 0.02s"),
+    ]
+    snap = _gate(tmp_path, results, goal="Write app.py and run the tests")
+    before = snap.to_dict()
+
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        snap.outcome = "failed"  # type: ignore[misc]
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        snap.artifacts[0].state = ARTIFACT_MISSING  # type: ignore[misc]
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        snap.validations[0].exit_code = 1  # type: ignore[misc]
+    assert isinstance(snap.artifacts, tuple)
+    assert isinstance(snap.validations, tuple)
+    assert isinstance(snap.reasons, tuple)
+
+    # Later changes to the inputs or to the disk do not reach a captured snapshot.
+    results.append(_command_result("pytest -q", 1, "1 failed in 0.02s"))
+    (tmp_path / "app.py").unlink()
+    assert snap.to_dict() == before
+    assert snap.status == "done"
+
+
+@pytest.mark.anyio
+async def test_full_graph_failing_tests_never_end_as_done(tmp_path: Path) -> None:
+    """A modifying run whose tests fail ends failed, even if the reviewer approves."""
+    from nakama_kun.orchestration.workflow import build_agent_graph
+    from nakama_kun.tools import ToolRegistry, ToolRouter
+
+    chat_service = MagicMock(spec=ChatService)
+    chat_service.provider = MagicMock()
+    chat_service.chat_with_tools = AsyncMock(
+        return_value=AIResponse(content="Done", tool_calls=[], finish_reason="stop", model="mock")
+    )
+    plan_text = json.dumps(
+        {
+            "goal_summary": "Build it",
+            "assumptions": [],
+            "ordered_steps": [],
+            "required_artifacts": [],
+            "risks": [],
+            "validation_checklist": [],
+            "targets": [],
+        }
+    )
+    # The same stub answers the planner and the final-response commentary call.
+    chat_service.provider.generate = AsyncMock(
+        return_value=AIResponse(
+            content=plan_text, finish_reason="stop", model="mock"
+        )
+    )
+    registry = MagicMock(spec=ToolRegistry)
+    registry.all_schemas.return_value = []
+    graph = build_agent_graph(
+        chat_service=chat_service,
+        planner_service=MagicMock(),
+        tool_registry=registry,
+        tool_router=MagicMock(spec=ToolRouter),
+        workspace_root=str(tmp_path),
+    ).compile()
+
+    # Disk evidence recorded earlier in the run: app.py really was created, then
+    # the test run failed. The reviewer (stubbed) and the model both say "done".
+    tool_results = [
+        _write_result(tmp_path / "app.py", "def add(a, b):\n    return a - b\n"),
+        _command_result("pytest -q", 1, "F\n1 failed, 2 passed in 0.03s"),
+    ]
+    with patch("nakama_kun.agents.reviewer.ReviewerAgent.review") as mock_review, patch(
+        "nakama_kun.agents.verifier.VerifierAgent.execute"
+    ) as mock_verify:
+        mock_verify.return_value = {
+            "verification_report": MagicMock(),
+            "evidence_store": MagicMock(),
+            "created_artifacts": [],
+            "missing_artifacts": [],
+            "status": "reviewing",
+            "agent_history": [{"agent": "VerifierAgent", "thought": "ok", "handoff": {}}],
+            "messages": [],
+        }
+        mock_review.return_value = {
+            "reviewer_feedback": None,
+            "reviewer_route": None,
+            "status": "done",
+            "agent_history": [{"agent": "ReviewerAgent", "thought": "approved", "handoff": {"approved": True}}],
+            "messages": [],
+        }
+        result = await graph.ainvoke(
+            {
+                "goal": "Write app.py with add() and run the tests",
+                "plan": None,
+                "required_artifacts": [],
+                "created_artifacts": [],
+                "missing_artifacts": [],
+                "research_budget_remaining": 15,
+                "delivery_mode": False,
+                "retry_memory": {
+                    "completed_actions": [],
+                    "failed_actions": [],
+                    "failed_validations": [],
+                    "reviewer_feedback": [],
+                    "failed_attempt_signatures": [],
+                },
+                "messages": [],
+                "tool_results": tool_results,
+                "reviewer_feedback": None,
+                "retry_count": 0,
+                "final_response": None,
+                "status": "planning",
+                "goal_satisfied": False,
+                "active_agent": "",
+                "agent_outputs": {},
+                "agent_metrics": {},
+                "delegations": [],
+                "supervisor_telemetry": {
+                    "agent_utilization": {},
+                    "task_latency": [],
+                    "delegation_history": [],
+                    "failure_rates": {},
+                },
+            }
+        )
+
+    assert result["status"] in {"failed", "incomplete"}
+    assert result["status"] != "done"
+    report = result["final_response"]
+    assert report.startswith("## Outcome: failed")
+    assert "app.py (created)" in report
+    assert "Latest test run: failed (exit code 1" in report
+    assert result["evidence_snapshot"].outcome == "failed"
 

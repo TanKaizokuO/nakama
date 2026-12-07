@@ -11,10 +11,17 @@ from __future__ import annotations
 import json
 import os
 import re
+from pathlib import Path
 from typing import Any
 
 from loguru import logger
 
+from nakama_kun.orchestration.evidence import (
+    WRITE_TOOLS,
+    FileFingerprint,
+    fingerprint_file,
+    make_write_snapshot,
+)
 from nakama_kun.tools.interfaces import ToolResult
 from nakama_kun.tools.registry import ToolRegistry
 from nakama_kun.tools.safety import assert_within_workspace
@@ -231,6 +238,14 @@ class ToolRouter:
             f"Resolved path: {resolved_path}"
         )
 
+        # Write boundary: fingerprint the target before and after the write so
+        # verification can tell created, overwritten, unchanged and reverted apart.
+        write_target: Path | None = None
+        before_write: FileFingerprint | None = None
+        if name in WRITE_TOOLS and path_arg and not resolved_path.startswith(("N/A", "Error resolving")):
+            write_target = Path(resolved_path)
+            before_write = fingerprint_file(write_target)
+
         try:
             import time as _time
             _exec_start = _time.perf_counter()
@@ -242,6 +257,10 @@ class ToolRouter:
             logger.error(f"Tool '{name}' raised an unexpected error: {exc}")
             result = ToolResult(success=False, error=str(exc))
             exception_info = str(exc)
+
+        if write_target is not None and before_write is not None:
+            snapshot = make_write_snapshot(write_target, before_write, fingerprint_file(write_target))
+            result.metadata = {**result.metadata, "write_snapshot": snapshot}
 
         # Record tool call in telemetry
         from nakama_kun.utils.telemetry import TelemetryCollector

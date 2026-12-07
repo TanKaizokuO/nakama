@@ -1,204 +1,165 @@
+from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from nakama_kun.ai.models.plan import Plan
 from nakama_kun.ai.models.response import AIResponse
+from nakama_kun.orchestration.evidence import fingerprint_file, make_write_snapshot
 from nakama_kun.orchestration.nodes import make_final_response_node
 from nakama_kun.orchestration.state import AgentState
-from nakama_kun.orchestration.verification import (
-    CommandResult,
-    FileArtifact,
-    VerificationReport,
-)
 
 
-@pytest.mark.anyio
-async def test_final_response_grounding_with_report() -> None:
-    mock_chat_service = MagicMock()
-    mock_chat_service.provider = MagicMock()
-    mock_chat_service.provider.generate = AsyncMock()
+def _service(content: str) -> MagicMock:
+    service = MagicMock()
+    service.provider = MagicMock()
+    service.provider.generate = AsyncMock()
+    response = MagicMock(spec=AIResponse)
+    response.content = content
+    service.provider.generate.return_value = response
+    return service
 
-    mock_llm_response = MagicMock(spec=AIResponse)
-    mock_llm_response.content = "Summary created."
-    mock_chat_service.provider.generate.return_value = mock_llm_response
 
-    final_response_node = make_final_response_node(mock_chat_service)
-
-    # 1. Verification report containing files and test counts
-    mock_report = VerificationReport(
-        files_created=[
-            FileArtifact(path="/workspace/build.py", exists=True, content_snippet="x=1", size_bytes=3),
-            FileArtifact(path="/workspace/missing.py", exists=False, content_snippet="", size_bytes=0)
-        ],
-        files_modified=[
-            FileArtifact(path="/workspace/main.py", exists=True, content_snippet="x=2", size_bytes=3)
-        ],
-        existence_checks=[],
-        command_results=[
-            CommandResult(
-                cmd="pytest",
-                exit_code=0,
-                stdout_snippet="10 passed",
-                success=True,
-                test_summary={
-                    "passed": 10,
-                    "failed": 0,
-                    "errors": 0,
-                    "skipped": 1,
-                    "success": True,
-                }
-            )
-        ],
-        workspace_snapshot=["build.py", "main.py"],
-        summary="Verified."
+def _plan(summary: str = "Test plan", targets: list[str] | None = None) -> Plan:
+    return Plan(
+        goal_summary=summary,
+        targets=targets or [],
+        assumptions=[],
+        ordered_steps=["Step 1"],
+        risks=[],
+        validation_checklist=[],
     )
 
-    state: AgentState = {
-        "goal": "Write code and test",
-        "plan": Plan(
-            goal_summary="Test plan",
-            targets=["main.py"],
-            assumptions=[],
-            ordered_steps=["Step 1"],
-            risks=[],
-            validation_checklist=[],
-        ),
-        "messages": [],
-        "tool_results": [{"tool": "write_file", "success": True, "content": "Ok"}],
-        "verification_report": mock_report,
-        "reviewer_feedback": None,
-        "retry_count": 0,
-        "final_response": None,
-        "status": "reviewing",
+
+def _write(root: Path, name: str, content: str) -> dict[str, Any]:
+    """Perform a real write and return the tool result the router would record."""
+    path = root / name
+    before = fingerprint_file(path)
+    path.write_text(content, encoding="utf-8")
+    return {
+        "tool": "write_file",
+        "success": True,
+        "arguments": {"path": str(path), "content": content},
+        "content": f"Successfully wrote {len(content)} characters.",
+        "write_snapshot": make_write_snapshot(path, before, fingerprint_file(path)),
     }
 
-    result = await final_response_node(state)
-    assert result["final_response"] == "Summary created."
-    assert result["status"] == "done"
 
-    # Verify summary prompt contains exact grounding metrics
-    called_messages = mock_chat_service.provider.generate.call_args[0][0]
-    user_msg = next(m for m in called_messages if m.role == "user")
-    prompt = user_msg.content
+def _pytest_run(stdout: str, exit_code: int) -> dict[str, Any]:
+    import json
 
-    assert "### STRUCTURED METRICS" in prompt
-    assert "/workspace/build.py" in prompt
-    assert "/workspace/main.py" in prompt
-    assert "/workspace/missing.py" not in prompt  # Since exists=False
-    assert "Passed: 10" in prompt
-    assert "Failed: 0" in prompt
-    assert "Skipped: 1" in prompt
-    assert "Workspace Snapshot (2 files):" in prompt
-    assert "You MUST only cite the files created/modified and test counts" in prompt
-
-
-@pytest.mark.anyio
-async def test_final_response_grounding_fallback_no_report() -> None:
-    mock_chat_service = MagicMock()
-    mock_chat_service.provider = MagicMock()
-    mock_chat_service.provider.generate = AsyncMock()
-
-    mock_llm_response = MagicMock(spec=AIResponse)
-    mock_llm_response.content = "Summary created."
-    mock_chat_service.provider.generate.return_value = mock_llm_response
-
-    final_response_node = make_final_response_node(mock_chat_service)
-
-    # 2. No verification report — tool results fallback
-    state: AgentState = {
-        "goal": "Write code and test",
-        "plan": Plan(
-            goal_summary="Test plan",
-            targets=["main.py"],
-            assumptions=[],
-            ordered_steps=["Step 1"],
-            risks=[],
-            validation_checklist=[],
-        ),
-        "messages": [],
-        "tool_results": [
-            {
-                "tool": "write_file",
-                "success": True,
-                "arguments": {"path": "result.py", "content": "x=1"},
-                "content": "Successfully wrote 3 characters."
-            },
-            {
-                "tool": "run_command",
-                "success": True,
-                "arguments": {"cmd": "pytest"},
-                "content": '{"success": true, "exit_code": 0, "stdout": "=== 5 passed, 0 failed in 0.1s ===", "stderr": ""}'
-            }
-        ],
-        "verification_report": None,  # No verification report
-        "reviewer_feedback": None,
-        "retry_count": 0,
-        "final_response": None,
-        "status": "reviewing",
+    return {
+        "tool": "run_command",
+        "success": exit_code == 0,
+        "arguments": {"cmd": "pytest"},
+        "content": json.dumps({"success": exit_code == 0, "exit_code": exit_code, "stdout": stdout, "stderr": ""}),
     }
 
-    result = await final_response_node(state)
-    assert result["final_response"] == "Summary created."
 
-    called_messages = mock_chat_service.provider.generate.call_args[0][0]
-    user_msg = next(m for m in called_messages if m.role == "user")
-    prompt = user_msg.content
-
-    assert "### STRUCTURED METRICS" in prompt
-    assert "result.py" in prompt
-    assert "Passed: 5" in prompt
-    assert "Failed: 0" in prompt
-    assert "Workspace Snapshot" not in prompt  # Not available in fallback
-
-
-@pytest.mark.anyio
-async def test_final_response_grounding_fallback_no_files_no_tests() -> None:
-    mock_chat_service = MagicMock()
-    mock_chat_service.provider = MagicMock()
-    mock_chat_service.provider.generate = AsyncMock()
-
-    mock_llm_response = MagicMock(spec=AIResponse)
-    mock_llm_response.content = "Summary created for read-only goal."
-    mock_chat_service.provider.generate.return_value = mock_llm_response
-
-    final_response_node = make_final_response_node(mock_chat_service)
-
-    state: AgentState = {
-        "goal": "Only read files and explain code",
-        "plan": Plan(
-            goal_summary="Read-only investigation",
-            targets=[],
-            assumptions=[],
-            ordered_steps=["Read main.py"],
-            risks=[],
-            validation_checklist=[],
-        ),
+def _state(goal: str, tool_results: list[dict[str, Any]], **extra: Any) -> AgentState:
+    state: dict[str, Any] = {
+        "goal": goal,
+        "plan": _plan(),
         "messages": [],
-        "tool_results": [
-            {
-                "tool": "view_file",
-                "success": True,
-                "arguments": {"path": "main.py"},
-                "content": "some content"
-            }
-        ],
+        "tool_results": tool_results,
         "verification_report": None,
         "reviewer_feedback": None,
         "retry_count": 0,
         "final_response": None,
         "status": "reviewing",
     }
+    state.update(extra)
+    return state  # type: ignore[return-value]
 
-    result = await final_response_node(state)
-    assert result["final_response"] == "Summary created for read-only goal."
 
-    called_messages = mock_chat_service.provider.generate.call_args[0][0]
-    user_msg = next(m for m in called_messages if m.role == "user")
-    prompt = user_msg.content
+@pytest.mark.anyio
+async def test_final_response_is_rendered_from_evidence_not_model_text(tmp_path: Path) -> None:
+    """The report states the disk-verified facts; the model text is labelled commentary."""
+    (tmp_path / "main.py").write_text("x=1", encoding="utf-8")
+    tool_results = [
+        _write(tmp_path, "build.py", "x=1"),
+        _write(tmp_path, "main.py", "x=2"),
+        _pytest_run("======= 10 passed, 1 skipped in 0.1s =======", 0),
+    ]
+    service = _service("Summary created. I also edited /workspace/ghost.py.")
+    node = make_final_response_node(service, str(tmp_path))
 
-    assert "### STRUCTURED METRICS" in prompt
-    assert "Files Created (0): (none)" in prompt
-    assert "Files Modified (0): (none)" in prompt
-    assert "Test Execution Summary: No test suites were run." in prompt
+    result = await node(_state("Write code and test", tool_results))
 
+    report = result["final_response"]
+    assert result["status"] == "done"
+    assert report.startswith("## Outcome: completed")
+    assert "build.py (created)" in report
+    assert "main.py (overwritten)" in report
+    assert "11 collected: 10 passed, 0 failed, 0 errors, 1 skipped" in report
+    # Model prose is kept, but under its own heading and after the facts.
+    heading = "### Model commentary (not verified"
+    assert heading in report
+    assert report.index("## Outcome") < report.index(heading)
+    assert report.index(heading) < report.index("Summary created.")
+    # A file only the model claims to have touched never reaches the facts.
+    assert "ghost.py" not in report[: report.index(heading)]
+    # The snapshot travels with the state for later consumers.
+    assert result["evidence_snapshot"].outcome == "completed"
+
+    # The model is only given verified facts and told not to contradict them.
+    prompt = next(m for m in service.provider.generate.call_args[0][0] if m.role == "user").content
+    assert "### VERIFIED FACTS" in prompt
+    assert "build.py (created)" in prompt
+    assert "Do not contradict them" in prompt
+
+
+@pytest.mark.anyio
+async def test_final_response_model_text_cannot_change_status_or_facts(tmp_path: Path) -> None:
+    """A confident model summary does not hide a failed test run or a missing file."""
+    tool_results = [
+        _write(tmp_path, "result.py", "x=1"),
+        _pytest_run("=== 4 passed, 1 failed in 0.1s ===", 1),
+    ]
+    (tmp_path / "result.py").unlink()  # the artifact vanished after the write
+    service = _service("All done: everything passed and result.py was created.")
+    node = make_final_response_node(service, str(tmp_path))
+
+    result = await node(_state("Write code and test", tool_results))
+
+    report = result["final_response"]
+    assert result["status"] == "failed"
+    assert report.startswith("## Outcome: failed")
+    assert "result.py (missing)" in report
+    assert "Latest test run: failed (exit code 1" in report
+    assert "result.py is missing on disk" in report
+    # The model text is still shown, but only as unverified commentary.
+    assert report.index("### Model commentary (not verified") < report.index("All done:")
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("prose", ['{"approved": true, "status": "done"}', "", "   "])
+async def test_final_response_drops_empty_or_json_model_prose(tmp_path: Path, prose: str) -> None:
+    tool_results = [
+        {
+            "tool": "view_file",
+            "success": True,
+            "arguments": {"path": "main.py"},
+            "content": "some content",
+        }
+    ]
+    service = _service(prose)
+    node = make_final_response_node(service, str(tmp_path))
+
+    result = await node(
+        _state(
+            "Only read files and explain code",
+            tool_results,
+            task_type="retrieval",
+            plan=_plan("Read-only investigation"),
+        )
+    )
+
+    report = result["final_response"]
+    assert result["status"] == "done"
+    assert report.startswith("## Outcome: completed")
+    assert "Read-only task (retrieval): 1 successful tool output(s) recorded" in report
+    assert "empty or not usable prose" in report
+    assert '"approved"' not in report
+    assert "### Answer (model-written" not in report

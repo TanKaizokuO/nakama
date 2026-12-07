@@ -38,11 +38,14 @@ def route_from_supervisor(state: AgentState) -> str | list[str]:
         logger.warning("[LangGraph] Retry limit reached in route_from_supervisor. Forcing final_response.")
         return "final_response"
 
-    # Check for reviewer rejection cycle:
+    # Check for reviewer rejection cycle. Count over the whole history: the
+    # evidence gate can reject repeatedly while parallel spokes push older
+    # entries out of any fixed window, and the run must still end (as
+    # incomplete) at the final response node rather than at the recursion limit.
     history = state.get("agent_history") or []
     recent_reviewer_rejections = sum(
-        1 for h in history[-6:]
-        if h.get("agent") == "ReviewerAgent" 
+        1 for h in history
+        if h.get("agent") == "ReviewerAgent"
         and h.get("handoff", {}).get("approved") is False
     )
     if recent_reviewer_rejections >= 2:
@@ -221,7 +224,7 @@ def build_agent_graph(
     verifier_agent_node: Any = make_verifier_agent_node(workspace_root, chat_service)
     reviewer_agent_node: Any = make_reviewer_agent_node(chat_service, workspace_root)
     supervisor_agent_node: Any = make_supervisor_agent_node(chat_service)
-    final_response_node: Any = make_final_response_node(chat_service)
+    final_response_node: Any = make_final_response_node(chat_service, workspace_root)
 
     # 2. Add nodes to graph (wrapped with telemetry)
     workflow.add_node("planner_agent_node", wrap_node_with_telemetry("planner_agent_node", planner_agent_node))

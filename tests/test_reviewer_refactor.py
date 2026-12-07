@@ -166,4 +166,5 @@ async def test_reviewer_refactor_code_modification() -> None:
     assert mock_provider.generate.called
     call_args = mock_provider.generate.call_args[0][0]
     assert call_args[0].content == CODE_REVIEW_PROMPT
-    assert res["status"] == "done"
+    # The approval is overridden: no file change was observed on disk.
+    assert res["status"] == "planning"

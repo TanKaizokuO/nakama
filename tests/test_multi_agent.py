@@ -153,8 +153,9 @@ async def test_reviewer_agent_decision(mock_chat_service: MagicMock) -> None:
     }
 
     res = await agent.run(state)
-    assert res["status"] == "done"
-    assert res["reviewer_feedback"] is None
+    # Model approval without disk evidence is overridden by the evidence gate.
+    assert res["status"] == "planning"
+    assert "EVIDENCE GATE" in res["reviewer_feedback"]
     assert len(agent.review_history) == 1
 
 
@@ -255,5 +256,6 @@ async def test_graph_wiring_and_handoffs(mock_chat_service: MagicMock, tmp_path:
         }
 
         res = await graph.ainvoke(initial_state)
-        assert res["status"] == "done"
+        # No file changed on disk, so the evidence gate ends the run as incomplete.
+        assert res["status"] == "incomplete"
         assert res["active_agent"] == "SupervisorAgent"

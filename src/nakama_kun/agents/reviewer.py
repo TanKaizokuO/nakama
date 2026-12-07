@@ -10,6 +10,7 @@ from nakama_kun.agents.base import BaseAgent
 from nakama_kun.agents.models import ReviewerHandoff
 from nakama_kun.agents.prompts import REVIEWER_AGENT_PROMPT
 from nakama_kun.ai.models.message import Message
+from nakama_kun.orchestration.evidence import OUTCOME_COMPLETED, build_evidence_snapshot
 
 
 def parse_reviewer_handoff(text: str) -> ReviewerHandoff | None:
@@ -98,7 +99,8 @@ Guidelines for routing rejections:
 class ReviewerAgent(BaseAgent):
     """Reviewer Agent evaluates verification reports to approve or reject tasks."""
 
-    def __init__(self, chat_service: Any) -> None:
+    def __init__(self, chat_service: Any, workspace_root: str | None = None) -> None:
+        self.workspace_root = workspace_root
         super().__init__(
             name="ReviewerAgent",
             role="reviewer",
@@ -187,6 +189,20 @@ class ReviewerAgent(BaseAgent):
                 route_to = None if approved else "planner"
                 bugs = []
                 risks = []
+
+        # Evidence gate: a reviewer may request revisions, but it cannot approve a
+        # modifying task whose disk and test evidence does not meet the gate.
+        if approved:
+            snapshot = build_evidence_snapshot(state, self.workspace_root)
+            if snapshot.modifying and snapshot.outcome != OUTCOME_COMPLETED:
+                logger.warning(
+                    f"[ReviewerAgent] Approval overridden by evidence gate: {snapshot.reasons}"
+                )
+                approved = False
+                feedback = "[REJECTED BY EVIDENCE GATE]\n" + "\n".join(f"- {r}" for r in snapshot.reasons)
+                latest = snapshot.latest_validation
+                route_to = "coder" if latest is not None and latest.outcome == "failed" else "planner"
+                bugs = list(snapshot.reasons)
 
         # Enforce valid routing
         if not approved and route_to not in ("planner", "coder"):

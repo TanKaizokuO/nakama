@@ -68,8 +68,18 @@ class TelegramService:
         Every route must be wrapped by ``authorized_only``; registration fails
         loudly if one is not, so an unguarded route cannot ship silently.
         """
-        from telegram.ext import BaseHandler, CommandHandler, MessageHandler, filters
+        from telegram.ext import (
+            BaseHandler,
+            CallbackQueryHandler,
+            CommandHandler,
+            MessageHandler,
+            filters,
+        )
 
+        from nakama_kun.telegram.approval import (
+            CALLBACK_PATTERN,
+            approval_callback_handler,
+        )
         from nakama_kun.telegram.handlers import (
             AUTHORIZED_MARKER,
             agent_handler,
@@ -85,7 +95,10 @@ class TelegramService:
             CommandHandler("status", status_handler),
             CommandHandler("ask", ask_handler),
             CommandHandler("plan", plan_handler),
-            CommandHandler("agent", agent_handler),
+            # block=False: /agent waits on approval buttons, so it must not
+            # stop the application from processing the button presses.
+            CommandHandler("agent", agent_handler, block=False),
+            CallbackQueryHandler(approval_callback_handler, pattern=CALLBACK_PATTERN),
             # Plain text message handler
             MessageHandler(filters.TEXT & (~filters.COMMAND), message_handler),
         ]
@@ -99,4 +112,7 @@ class TelegramService:
         if self._application:
             for handler in handlers:
                 self._application.add_handler(handler)
-            logger.info("Command handlers (/start, /status, /ask, /plan, /agent) and message handler registered.")
+            logger.info(
+                "Command handlers (/start, /status, /ask, /plan, /agent), approval buttons "
+                "and message handler registered."
+            )

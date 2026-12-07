@@ -1076,7 +1076,7 @@ With a valid task, the bot first sends:
 
 The final agent answer replaces that status message when possible, with chunked follow-up messages for long responses.
 
-The Telegram Agent path uses auto-approval for write operations, so users do not see the terminal diff approval UI inside Telegram.
+For each proposed file write, Telegram `/agent` posts a diff preview in the same chat with **Approve** and **Reject** buttons. Only the user who started the task can decide. If the prompt cannot be sent or the user does not answer within five minutes, the write is rejected. Long diffs are truncated in the preview.
 
 ### Telegram Message Chunking
 
@@ -1258,7 +1258,6 @@ Some status icons and emoji provide additional signal but are not the only indic
 - Plan Mode uses some Unicode symbols in plan rendering, including a clipboard title, bullet markers, warning markers, and checkbox markers.
 - README and constants differ slightly in phase descriptions and default banner examples; runtime `wakeup` uses `CURRENT_PHASE` and `APP_VERSION` from `core/constants.py`.
 - Telegram Mode is fully wired to start the bot service when configured, despite some older project documentation describing it as a placeholder.
-- Telegram `/agent` uses auto-approval for file writes, so there is no chat-native diff approval experience.
 - Telegram responses are split at 4000 characters, below Telegram's hard message limit, to preserve room for formatting.
 
 ## Source Map

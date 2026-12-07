@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from functools import wraps
+from pathlib import Path
 from typing import Any
 
 from loguru import logger
@@ -378,6 +379,9 @@ async def agent_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         return
 
     chat_id = update.effective_chat.id
+    user_id = update.effective_user.id if update.effective_user else None
+    if user_id is None:
+        return
 
     if not context.args:
         await context.bot.send_message(
@@ -407,8 +411,13 @@ async def agent_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
             provider = OpenRouterProvider(ai_settings)
             chat_service = ChatService(provider)
 
-            from nakama_kun.safety.models import AutoApprovalProvider
-            agent = AgentMode(chat_service, approval_provider=AutoApprovalProvider(approve=True))
+            from nakama_kun.telegram.approval import TelegramApprovalProvider
+
+            # Every file write is shown to the requesting user for approval.
+            approver = TelegramApprovalProvider(
+                context.bot, chat_id, user_id, workspace=Path.cwd()
+            )
+            agent = AgentMode(chat_service, approval_provider=approver)
 
             tool_schemas = agent._registry.all_schemas()
 

@@ -37,7 +37,7 @@
 *   🔍 **Workspace Understanding**: Automatically scans repository structures, extracts code symbols (classes, functions, methods, imports) via AST parsing, models dependencies using directed graphs, and runs change impact analysis.
 *   🧠 **Long-Term Memory**: Semantically indexes goals, failures, resolutions, and preferences using SQLite and ChromaDB. It retrieves past experiences to drive planning, guide failure prevention, and enforce custom formatting/testing rules.
 *   🤖 **Multi-Agent Architecture**: A `SupervisorAgent` dynamically decomposes goals and dispatches specialized agents (Coder, Tester, Security, Retriever, Reviewer, Verifier) concurrently, with telemetry and fallback scheduling.
-*   🔌 **MCP Integration**: Connects to any Model Context Protocol (MCP) server at startup, discovers tools automatically, handles name conflicts, and injects them seamlessly into the agent's tool registry.
+*   🔌 **MCP Integration**: Connects to configured stdio Model Context Protocol (MCP) servers at startup, discovers their tools, renames name conflicts, and injects them into the agent's tool registry. Other transports (HTTP/SSE) are not supported.
 *   🎙️ **Voice Mode**: Hands-free voice interaction powered by Whisper (STT) and ElevenLabs (TTS), routing spoken commands to Ask, Plan, or Agent workflows.
 *   🌐 **Web Interface**: A FastAPI/Uvicorn-powered browser dashboard with session authentication — launch via `nakama_kun web`.
 *   📚 **RAG Subsystem**: Full document indexing, vector store management, embedding search, and context retrieval for grounded responses.
@@ -305,12 +305,12 @@ The `SupervisorAgent` continuously tracks:
 
 ## 🔌 Model Context Protocol (MCP) Support
 
-Nakama-kun connects to external MCP servers at startup, automatically discovering and registering their tools into the agent's tool registry.
+Nakama-kun connects to the **configured stdio MCP servers** (a command it launches as a subprocess) at startup, discovering and registering their tools into the agent's tool registry. HTTP/SSE servers are not supported. The lifecycle is exercised end to end against a real subprocess in `tests/test_mcp_stdio.py`; see [docs/MCP.md](docs/MCP.md).
 
 ### How It Works
-1. MCP server configs are loaded from `~/.config/nakama_kun/mcp_servers.json` (or workspace-level config).
+1. MCP server configs (`command`, `args`, `env`) are loaded from `mcp_config.json` or `mcp.yaml` in the workspace, or from `MCP_SERVERS_JSON`.
 2. `MCPManager` connects to each server asynchronously; failures are logged but don't halt startup.
-3. Tools are discovered, name-conflict-resolved (prefixed with `mcp_<server>_`), and injected into the `ToolRegistry`.
+3. Tools are discovered; a tool whose name collides with a built-in or an earlier server's tool is renamed `mcp_<server>_<tool>`; the result is injected into the `ToolRegistry`.
 4. Any agent can call MCP tools exactly like built-in tools — with optional per-call approval gating.
 
 ### MCP Commands

@@ -6,7 +6,9 @@ Nakama-kun implements a client wrapper for the **Model Context Protocol (MCP)**,
 
 ## 1. MCP Client Architecture
 
-MCP servers run as separate subprocesses communicating with Nakama-kun over stdin/stdout channels using JSON-RPC protocols:
+MCP servers run as separate subprocesses communicating with Nakama-kun over stdin/stdout channels using JSON-RPC protocols.
+
+**Supported:** configured **stdio** servers only, i.e. a `command` + `args` + `env` entry that Nakama-kun launches itself. **Not supported:** HTTP/SSE or streamable-HTTP servers, servers started outside Nakama-kun, and OAuth flows. The lifecycle below is proven against a real subprocess in `tests/test_mcp_stdio.py` (fixture: `tests/fixtures/mcp_stdio_server.py`).
 
 ```mermaid
 graph LR
@@ -29,7 +31,7 @@ graph LR
 
 ## 2. Server Configuration and Lifecycle
 
-Server definitions are configured in `mcp_config.json` or `mcp.yaml` and loaded via [MCPSettings](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/config/mcp.py). The server connection status is tracked using the `MCPServerStatus` enum (STARTING, CONNECTED, DISCONNECTED, ERROR).
+Server definitions are configured in `mcp_config.json` or `mcp.yaml` and loaded via [MCPSettings](../src/nakama_kun/config/mcp.py). The server connection status is tracked using the `MCPServerStatus` enum (STARTING, CONNECTED, DISCONNECTED, ERROR).
 
 ```mermaid
 stateDiagram-v2
@@ -48,7 +50,7 @@ stateDiagram-v2
 
 ## 3. Tool Discovery and Namespace Registration
 
-Namespace registration is managed by [MCPManager](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/mcp/manager.py):
+Namespace registration is managed by [MCPManager](../src/nakama_kun/mcp/manager.py):
 
 ```mermaid
 sequenceDiagram
@@ -80,9 +82,10 @@ sequenceDiagram
 
 ---
 
-## 4. Health Checks and Connection Maintenance
+## 4. Health Checks, Timeouts and Reconnect
 
-Health checks run via `health_check()` inside the manager:
-- Periodically queries `list_tools()` on active client sessions.
-- If a session hangs or raises exceptions, the server status transitions to `ERROR`.
-- During agent execution rounds, if an adapted MCP tool is invoked and returns errors due to session timeouts, the manager attempts reconnection.
+- **Handshake**: `MCPClient.connect()` starts the subprocess and completes the MCP `initialize` exchange. Each client keeps its transport in its own owner task, so servers can be replaced independently. `MCPManager.connect_timeout_s` (30 s) bounds the handshake; a server that does not answer is marked `ERROR` and its process is stopped, and the other servers still load.
+- **Call timeout**: under a task budget (`NAKAMA_TASK_*`, see the task budget notes in the README) every `list_tools` and `call_tool` is cancelled at the task deadline, or at `dependency_timeout_s` if set. The task then ends as `stalled`; a timed-out call is never reported as success. Without an active budget there is no per-call timeout.
+- **Health check**: `health_check()` calls `list_tools()` on each client without changing the registry; a failure sets the server to `ERROR`.
+- **Reconnect**: there is no automatic reconnect. After a server dies, calls to it fail with a failed `ToolResult`. `MCPManager.reconnect(name)` stops the old client, drops the server's old tools, starts the configured command again and rediscovers its tools, without duplicate registrations. `disconnect_all()` followed by `connect_all()` does the same for every server. Each reconnect adds exactly one to `mcp_reconnect_count`.
+- **Cleanup**: `disconnect()` and `disconnect_all()` stop the subprocess. A handshake that is cancelled or times out also stops it.

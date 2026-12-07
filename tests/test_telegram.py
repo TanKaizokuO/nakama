@@ -36,12 +36,15 @@ async def test_unauthorized_user_blocked(mock_settings_cls: MagicMock) -> None:
     # Mock settings so 12345 is allowed, but the user chat is 99999 (unauthorized)
     mock_settings = MagicMock()
     mock_settings.telegram_allowed_chat_ids = {12345}
+    mock_settings.telegram_allowed_user_ids = {777}
     mock_settings_cls.return_value = mock_settings
 
     update = MagicMock(spec=Update)
     update.effective_chat = MagicMock()
     update.effective_chat.id = 99999
     update.effective_user = MagicMock()
+    update.effective_user.id = 777
+    update.callback_query = None
     update.effective_user.username = "intruder"
     update.message = MagicMock()
     update.message.text = "/start"
@@ -61,15 +64,44 @@ async def test_unauthorized_user_blocked(mock_settings_cls: MagicMock) -> None:
 
 @pytest.mark.anyio
 @patch("nakama_kun.telegram.handlers.TelegramSettings")
+async def test_allowed_chat_unauthorized_sender_blocked(mock_settings_cls: MagicMock) -> None:
+    # The chat is allowlisted but the sender is not: membership is not identity.
+    mock_settings_cls.return_value.telegram_allowed_chat_ids = {12345}
+    mock_settings_cls.return_value.telegram_allowed_user_ids = {777}
+
+    update = MagicMock(spec=Update)
+    update.effective_chat = MagicMock()
+    update.effective_chat.id = 12345
+    update.effective_user = MagicMock()
+    update.effective_user.id = 888
+    update.callback_query = None
+
+    context = MagicMock(spec=ContextTypes.DEFAULT_TYPE)
+    context.bot = AsyncMock()
+    context.args = ["hello"]
+
+    with patch("nakama_kun.telegram.handlers._run_ask_logic") as run_ask:
+        await ask_handler(update, context)
+
+    run_ask.assert_not_called()
+    context.bot.send_message.assert_called_once()
+    assert "Access Denied" in context.bot.send_message.call_args[1]["text"]
+
+
+@pytest.mark.anyio
+@patch("nakama_kun.telegram.handlers.TelegramSettings")
 async def test_start_handler(mock_settings_cls: MagicMock) -> None:
     mock_settings = MagicMock()
     mock_settings.telegram_allowed_chat_ids = {12345}
+    mock_settings.telegram_allowed_user_ids = {777}
     mock_settings_cls.return_value = mock_settings
 
     update = MagicMock(spec=Update)
     update.effective_chat = MagicMock()
     update.effective_chat.id = 12345
     update.effective_user = MagicMock()
+    update.effective_user.id = 777
+    update.callback_query = None
     update.effective_user.username = "valid_user"
 
     context = MagicMock(spec=ContextTypes.DEFAULT_TYPE)
@@ -88,12 +120,15 @@ async def test_start_handler(mock_settings_cls: MagicMock) -> None:
 async def test_status_handler(mock_settings_cls: MagicMock) -> None:
     mock_settings = MagicMock()
     mock_settings.telegram_allowed_chat_ids = {12345}
+    mock_settings.telegram_allowed_user_ids = {777}
     mock_settings_cls.return_value = mock_settings
 
     update = MagicMock(spec=Update)
     update.effective_chat = MagicMock()
     update.effective_chat.id = 12345
     update.effective_user = MagicMock()
+    update.effective_user.id = 777
+    update.callback_query = None
 
     context = MagicMock(spec=ContextTypes.DEFAULT_TYPE)
     context.bot = AsyncMock()
@@ -112,12 +147,15 @@ async def test_status_handler(mock_settings_cls: MagicMock) -> None:
 async def test_ask_handler_no_args(mock_run_ask: MagicMock, mock_settings_cls: MagicMock) -> None:
     mock_settings = MagicMock()
     mock_settings.telegram_allowed_chat_ids = {12345}
+    mock_settings.telegram_allowed_user_ids = {777}
     mock_settings_cls.return_value = mock_settings
 
     update = MagicMock(spec=Update)
     update.effective_chat = MagicMock()
     update.effective_chat.id = 12345
     update.effective_user = MagicMock()
+    update.effective_user.id = 777
+    update.callback_query = None
 
     context = MagicMock(spec=ContextTypes.DEFAULT_TYPE)
     context.bot = AsyncMock()
@@ -140,12 +178,15 @@ async def test_ask_handler_no_args(mock_run_ask: MagicMock, mock_settings_cls: M
 async def test_ask_handler_with_args(mock_run_ask: MagicMock, mock_settings_cls: MagicMock) -> None:
     mock_settings = MagicMock()
     mock_settings.telegram_allowed_chat_ids = {12345}
+    mock_settings.telegram_allowed_user_ids = {777}
     mock_settings_cls.return_value = mock_settings
 
     update = MagicMock(spec=Update)
     update.effective_chat = MagicMock()
     update.effective_chat.id = 12345
     update.effective_user = MagicMock()
+    update.effective_user.id = 777
+    update.callback_query = None
 
     context = MagicMock(spec=ContextTypes.DEFAULT_TYPE)
     context.args = ["what", "is", "python?"]
@@ -160,6 +201,8 @@ def _ask_update_and_context() -> tuple[MagicMock, MagicMock]:
     update.effective_chat = MagicMock()
     update.effective_chat.id = 12345
     update.effective_user = MagicMock()
+    update.effective_user.id = 777
+    update.callback_query = None
     context = MagicMock(spec=ContextTypes.DEFAULT_TYPE)
     context.bot = AsyncMock()
     context.bot.send_message.return_value = MagicMock(message_id=7)
@@ -251,6 +294,7 @@ def _plan_handler_context() -> tuple[MagicMock, MagicMock]:
 @patch("nakama_kun.telegram.handlers.TelegramSettings")
 async def test_plan_handler_success_sends_reply(mock_settings_cls: MagicMock) -> None:
     mock_settings_cls.return_value.telegram_allowed_chat_ids = {12345}
+    mock_settings_cls.return_value.telegram_allowed_user_ids = {777}
     update, context = _plan_handler_context()
     planner = MagicMock()
     planner.plan = AsyncMock(return_value=(None, "raw plan text"))
@@ -272,6 +316,7 @@ async def test_plan_handler_service_failure_reports_error_without_raising(
     mock_settings_cls: MagicMock,
 ) -> None:
     mock_settings_cls.return_value.telegram_allowed_chat_ids = {12345}
+    mock_settings_cls.return_value.telegram_allowed_user_ids = {777}
     update, context = _plan_handler_context()
     planner = MagicMock()
     planner.plan = AsyncMock(side_effect=RuntimeError("planner exploded"))

@@ -63,10 +63,15 @@ class TelegramService:
         logger.info("Telegram bot shutdown complete.")
 
     def _register_handlers(self) -> None:
-        """Register command and message handlers."""
-        from telegram.ext import CommandHandler, MessageHandler, filters
+        """Register command and message handlers.
+
+        Every route must be wrapped by ``authorized_only``; registration fails
+        loudly if one is not, so an unguarded route cannot ship silently.
+        """
+        from telegram.ext import BaseHandler, CommandHandler, MessageHandler, filters
 
         from nakama_kun.telegram.handlers import (
+            AUTHORIZED_MARKER,
             agent_handler,
             ask_handler,
             message_handler,
@@ -75,15 +80,23 @@ class TelegramService:
             status_handler,
         )
 
-        if self._application:
-            self._application.add_handler(CommandHandler("start", start_handler))
-            self._application.add_handler(CommandHandler("status", status_handler))
-            self._application.add_handler(CommandHandler("ask", ask_handler))
-            self._application.add_handler(CommandHandler("plan", plan_handler))
-            self._application.add_handler(CommandHandler("agent", agent_handler))
-            
+        handlers: list[BaseHandler[Any, Any, Any]] = [
+            CommandHandler("start", start_handler),
+            CommandHandler("status", status_handler),
+            CommandHandler("ask", ask_handler),
+            CommandHandler("plan", plan_handler),
+            CommandHandler("agent", agent_handler),
             # Plain text message handler
-            self._application.add_handler(
-                MessageHandler(filters.TEXT & (~filters.COMMAND), message_handler)
-            )
+            MessageHandler(filters.TEXT & (~filters.COMMAND), message_handler),
+        ]
+
+        for handler in handlers:
+            if not getattr(handler.callback, AUTHORIZED_MARKER, False):
+                raise RuntimeError(
+                    f"Telegram handler {handler.callback!r} is not wrapped by authorized_only"
+                )
+
+        if self._application:
+            for handler in handlers:
+                self._application.add_handler(handler)
             logger.info("Command handlers (/start, /status, /ask, /plan, /agent) and message handler registered.")

@@ -177,6 +177,8 @@ Open `.env` and fill in your keys:
 ```ini
 OPENROUTER_API_KEY="your-openrouter-key"
 TELEGRAM_BOT_TOKEN="your-telegram-bot-token"    # Optional, for Telegram Bot mode
+TELEGRAM_ALLOWED_CHAT_IDS="1001"                 # Telegram: allowed chats (empty denies all)
+TELEGRAM_ALLOWED_USER_IDS="1001"                 # Telegram: allowed senders (empty denies all)
 DATABASE_URL="sqlite:///nakama_memory.db"
 ELEVENLABS_API_KEY="your-elevenlabs-key"         # Optional, for Voice Mode TTS
 OPENAI_API_KEY="your-openai-key"                 # Optional, for Whisper STT

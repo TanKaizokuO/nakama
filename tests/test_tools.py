@@ -4,7 +4,8 @@ tests/test_tools.py — Unit tests for the nakama_kun tools package.
 Covers:
   - Path safety: assert_within_workspace raises on escape, passes on safe paths.
   - ReadFileTool: reads existing files, rejects missing files and path escapes.
-  - WriteFileTool: creates files, creates parent dirs, rejects path escapes.
+  - WriteFileTool: creates files after approval, creates parent dirs, rejects path
+    escapes, refuses when approval dependencies are missing.
   - ListFilesTool: lists a temp directory, rejects non-directories.
   - SearchFilesTool: finds matches, returns no-match message, handles bad regex.
   - RunCommandTool: success, non-zero exit, timeout guardrail.
@@ -19,6 +20,8 @@ from pathlib import Path
 
 import pytest
 
+from nakama_kun.safety.manager import SafetyManager
+from nakama_kun.safety.models import AutoApprovalProvider
 from nakama_kun.tools.core.list_files import ListFilesTool
 from nakama_kun.tools.core.read_file import ReadFileTool
 from nakama_kun.tools.core.run_command import RunCommandTool
@@ -100,10 +103,16 @@ class TestReadFileTool:
 # ---------------------------------------------------------------------------
 
 
+def _approved_writer(root: Path) -> WriteFileTool:
+    return WriteFileTool(
+        str(root), safety_manager=SafetyManager(root), approval_provider=AutoApprovalProvider(True)
+    )
+
+
 class TestWriteFileTool:
     @pytest.mark.anyio
     async def test_writes_new_file(self, tmp_path: Path) -> None:
-        tool = WriteFileTool(str(tmp_path))
+        tool = _approved_writer(tmp_path)
         target = tmp_path / "output.txt"
         result = await tool.execute(path=str(target), content="nakama!")
         assert result.success
@@ -111,7 +120,7 @@ class TestWriteFileTool:
 
     @pytest.mark.anyio
     async def test_creates_parent_directories(self, tmp_path: Path) -> None:
-        tool = WriteFileTool(str(tmp_path))
+        tool = _approved_writer(tmp_path)
         target = tmp_path / "a" / "b" / "c.txt"
         result = await tool.execute(path=str(target), content="deep")
         assert result.success
@@ -119,7 +128,7 @@ class TestWriteFileTool:
 
     @pytest.mark.anyio
     async def test_path_escape_returns_error(self, tmp_path: Path) -> None:
-        tool = WriteFileTool(str(tmp_path))
+        tool = _approved_writer(tmp_path)
         result = await tool.execute(path="/etc/hacked.txt", content="x")
         assert not result.success
 
@@ -128,6 +137,16 @@ class TestWriteFileTool:
         tool = WriteFileTool(str(tmp_path))
         result = await tool.execute(content="no path")
         assert not result.success
+
+    @pytest.mark.anyio
+    async def test_without_approval_dependencies_refuses(self, tmp_path: Path) -> None:
+        tool = WriteFileTool(str(tmp_path))
+        target = tmp_path / "unapproved.txt"
+        result = await tool.execute(path=str(target), content="x")
+        assert not result.success
+        assert result.error is not None
+        assert "approval" in result.error
+        assert not target.exists()
 
 
 # ---------------------------------------------------------------------------

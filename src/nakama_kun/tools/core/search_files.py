@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from nakama_kun.tools.interfaces import BaseTool, ToolResult
-from nakama_kun.tools.safety import assert_within_workspace
+from nakama_kun.tools.safety import assert_within_workspace, is_within_workspace
 
 # Hard cap on matches returned to avoid flooding the context window.
 _MAX_MATCHES = 50
@@ -84,15 +84,22 @@ class SearchFilesTool(BaseTool):
             root = Path(self._workspace_root).resolve()
             matches: list[str] = []
 
+            # rglob does not descend into symlinked directories, but it does yield
+            # symlinks themselves. Every candidate is re-checked against the
+            # workspace root before any stat or read, so a link (file or dir)
+            # whose target escapes the root contributes no data or metadata.
             for file_path in sorted(safe_dir.rglob("*")):
+                if not is_within_workspace(file_path, root):
+                    continue
                 if not file_path.is_file():
                     continue
                 if file_path.suffix.lower() in self._SKIP_SUFFIXES:
                     continue
-                # Skip hidden dirs / venv / cache dirs
+                # Skip hidden dirs / venv / cache dirs (relative to the root, so a
+                # workspace that itself lives under a dot-directory still works)
                 if any(
                     part.startswith(".") or part in {"__pycache__", ".venv", "node_modules"}
-                    for part in file_path.parts
+                    for part in file_path.relative_to(root).parts
                 ):
                     continue
 

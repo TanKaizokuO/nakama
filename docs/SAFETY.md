@@ -15,6 +15,18 @@ The primary boundary check is `assert_within_workspace` (defined in [safety.py](
   ```
 - **Error Condition**: If the file path resolves outside the workspace, it raises a `PathEscapeError` and blocks tool dispatch.
 
+### Enforced at each filesystem operation (built-in tools)
+
+- `read_file`, `write_file` (via `SafetyManager.propose_change`), `list_files` and `search_files` check their input path with `assert_within_workspace` before touching the filesystem. `..` traversal, absolute paths outside the root, and prefix-sibling directories (for example `/ws-evil` next to `/ws`) are refused.
+- `search_files` re-checks **every candidate** found while walking (`is_within_workspace`) before any stat or read. A symlinked file or directory whose target lies outside the root contributes no lines, paths or metadata. Symlinked directories are not descended into.
+- `list_files` drops entries whose symlink target lies outside the root, so the listing reveals nothing about outside paths. Links that stay inside the root still work.
+- Tests: `tests/security/test_workspace_boundaries.py`.
+
+### Limits
+
+- The check is a point-in-time resolve. It does not protect against a concurrent process on the host swapping a path for a symlink between the check and the I/O (TOCTOU).
+- Shell commands (`run_command`) and third-party MCP servers are **not** sandboxed by this check; `cwd` is not a boundary.
+
 ---
 
 ## 2. Interactive File Modification Controls
@@ -25,7 +37,8 @@ All file modifications (creations, edits, deletions) proposed by the agent route
 2. **Human-in-the-Loop Approval**:
    - **CLI Mode**: [TerminalApprovalProvider](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/safety/terminal.py) renders the unified diff using Rich `Syntax` syntax highlighting, and prompts the user using `questionary.confirm()`.
    - **Web UI Mode**: [WebApprovalProvider](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/web/service_wiring.py) publishes the diff to all connected WebSockets and halts execution using `asyncio.Event.wait()`. The background thread is unblocked only when the operator triggers the `/api/approvals/{id}/approve` endpoint.
-3. **Rollback Logging**: The `SafetyManager` keeps a history stack (`self.history`). If a validation failure is encountered, the supervisor or operator can execute `rollback_last()` or `rollback_all()`, which deletes created files and restores modified files to their original states.
+3. **Fail-closed writes**: `write_file` requires **both** a `SafetyManager` and an `ApprovalProvider`. If either is missing it refuses the write and returns an error naming the missing dependency; there is no unapproved fallback. A rejected approval, or an approval provider that raises, also refuses the write, and the file and its parent directories are left unchanged. Registries built without these dependencies (for example `build_default_registry()` with no arguments) can read and search but cannot write.
+4. **Rollback Logging**: The `SafetyManager` keeps a history stack (`self.history`). If a validation failure is encountered, the supervisor or operator can execute `rollback_last()` or `rollback_all()`, which deletes created files and restores modified files to their original states.
 
 ---
 

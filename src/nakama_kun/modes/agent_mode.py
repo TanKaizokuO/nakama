@@ -104,9 +104,18 @@ class AgentMode(BaseMode):
         self._workspace_root = workspace_root or os.getcwd()
 
         from nakama_kun.safety.manager import SafetyManager
-        from nakama_kun.safety.terminal import TerminalApprovalProvider
+        from nakama_kun.safety.terminal import (
+            TerminalApprovalProvider,
+            TerminalCommandApprover,
+        )
 
         self.safety_manager = safety_manager or SafetyManager(self._workspace_root)
+        # Shell-command approval is terminal-only: callers that inject their
+        # own approval provider (Telegram, tests) run non-interactively, so
+        # approval-required commands are refused there.
+        self.command_approver: Any = (
+            TerminalCommandApprover() if approval_provider is None else None
+        )
         self.approval_provider = approval_provider or TerminalApprovalProvider()
 
         if tool_registry is not None:
@@ -116,6 +125,7 @@ class AgentMode(BaseMode):
                 self._workspace_root,
                 safety_manager=self.safety_manager,
                 approval_provider=self.approval_provider,
+                command_approver=self.command_approver,
             )
 
         self._router = ToolRouter(self._registry)

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
+from nakama_kun.tools.core.run_command import RunCommandTool
 from nakama_kun.tools.interfaces import BaseTool, ToolResult
 from nakama_kun.tools.registry import ToolRegistry
 from nakama_kun.tools.router import ToolRouter, is_mutating_command
@@ -157,3 +160,27 @@ async def test_retrieval_safety_blocks_mutating_commands() -> None:
     assert res_allowed.output == "success"
     # Violations count remains 1
     assert len(router.violations) == 1
+
+
+@pytest.mark.anyio
+async def test_retrieval_with_real_command_tool_keeps_both_policies(tmp_path: Path) -> None:
+    registry = ToolRegistry()
+    registry.register(RunCommandTool(cwd=str(tmp_path)))
+    router = ToolRouter(registry)
+    (tmp_path / "a.txt").write_text("hello\n")
+
+    # Read-only command is allowed by both the retrieval guard and the policy.
+    ok = await router.dispatch("run_command", {"cmd": "cat a.txt"}, task_type="RETRIEVAL")
+    assert ok.success and "hello" in (ok.output or "")
+
+    # Not a "mutation" to the retrieval guard, but the command policy refuses it.
+    piped = await router.dispatch("run_command", {"cmd": "cat a.txt | sh"}, task_type="RETRIEVAL")
+    assert not piped.success and "POLICY_DENIED" in (piped.error or "")
+
+    # Retrieval violations do not echo credentials back.
+    leaked = await router.dispatch(
+        "run_command",
+        {"cmd": "pip install --index-url https://u:s3cr3t-value@host/simple x"},
+        task_type="RETRIEVAL",
+    )
+    assert not leaked.success and "s3cr3t-value" not in (leaked.error or "")

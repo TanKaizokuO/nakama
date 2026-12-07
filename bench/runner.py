@@ -151,6 +151,8 @@ def scrubbed_env(sandbox: Path, app_src: Path | None) -> dict[str, str]:
         "WORKSPACE_ROOT": str(sandbox),
         "MEMORY_DB_PATH": str(sandbox / "memory.db"),
         "BENCH_NET_LOG": str(sandbox / "net_attempts.jsonl"),
+        # run_command scrubs child environments; let the guard's log path through.
+        "NAKAMA_COMMAND_ENV_ALLOW": "BENCH_NET_LOG",
     }
 
 

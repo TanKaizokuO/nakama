@@ -32,6 +32,28 @@ Declared in [mcp.py](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/con
 - **`MCP_CONFIG_PATH`** (string, default: `mcp_config.json`): Persistent stdio server definition file.
 - **`MCP_SERVERS_JSON`** (string, optional): Stringified JSON specifying baseline stdio servers.
 
+### E. Telegram Configuration (`TelegramSettings`)
+Declared in [telegram.py](../src/nakama_kun/config/telegram.py):
+- **`TELEGRAM_BOT_TOKEN`** (SecretStr, required for Telegram mode): Bot API token.
+- **`TELEGRAM_ALLOWED_CHAT_IDS`** (integer list, default: empty): Chats (private chats, groups, supergroups) the bot answers in.
+- **`TELEGRAM_ALLOWED_USER_IDS`** (integer list, default: empty): Senders allowed to issue commands.
+
+Both lists accept a comma-separated value (`1001,-1002003`) or a JSON list (`[1001, -1002003]`).
+
+**Authorization rule.** Every command, plain-text message and callback query is served only when the chat ID is in `TELEGRAM_ALLOWED_CHAT_IDS` **and** the sender's user ID is in `TELEGRAM_ALLOWED_USER_IDS`. Being a member of an allowed group is not enough. It fails closed:
+- either list empty or unset denies every request;
+- an update with no chat or no sender is denied;
+- an unparseable list makes the settings invalid, and the bot then denies every request.
+
+In a private chat the chat ID equals your user ID, so add it to both lists. Denied users get a generic "Access Denied" reply. The log records only the update number and a reason (for example, `sender not allowlisted`), never message text, usernames or IDs.
+
+**Migration from chat-only authorization.** Earlier versions checked `TELEGRAM_ALLOWED_CHAT_IDS` alone. After upgrading, the bot denies everyone until `TELEGRAM_ALLOWED_USER_IDS` is set. Before restarting:
+1. Find the numeric user ID of each operator (for example, from a bot that echoes `from.id`).
+2. Add those IDs to `TELEGRAM_ALLOWED_USER_IDS`, and keep your existing `TELEGRAM_ALLOWED_CHAT_IDS`.
+3. Restart. If you cannot provision the user list yet, leave Telegram mode off. Do not go back to chat-only authorization.
+
+Earlier versions also rejected a plain comma-separated `TELEGRAM_ALLOWED_CHAT_IDS`; that format now works, and JSON lists still do.
+
 ---
 
 ## 2. Configuration Profiles & Examples
@@ -52,6 +74,11 @@ RAG_EMBEDDING_PROVIDER=local
 # Memory Configuration
 MEMORY_ENABLED=true
 MEMORY_DB_PATH=nakama_memory.db
+
+# Telegram (both lists are required; empty denies everyone)
+TELEGRAM_BOT_TOKEN=your-telegram-bot-token
+TELEGRAM_ALLOWED_CHAT_IDS=1001,-1002003
+TELEGRAM_ALLOWED_USER_IDS=1001
 ```
 
 ### B. Standard Claude MCP Configuration Example (`mcp_config.json`)

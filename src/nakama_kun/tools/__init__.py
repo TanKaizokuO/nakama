@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 from typing import Any
 
+from nakama_kun.tools.adapters import MCPToolAdapter
 from nakama_kun.tools.core import (
     ListFilesTool,
     ReadFileTool,
@@ -19,6 +20,7 @@ from nakama_kun.tools.core import (
     SearchVectorStoreTool,
     WriteFileTool,
 )
+from nakama_kun.tools.discovery import ToolDiscoveryService
 from nakama_kun.tools.exceptions import (
     CommandTimeoutError,
     PathEscapeError,
@@ -26,8 +28,6 @@ from nakama_kun.tools.exceptions import (
     UnknownToolError,
 )
 from nakama_kun.tools.interfaces import BaseTool, ToolResult, UnifiedTool
-from nakama_kun.tools.adapters import MCPToolAdapter
-from nakama_kun.tools.discovery import ToolDiscoveryService
 from nakama_kun.tools.registry import ToolRegistry
 from nakama_kun.tools.router import ToolRouter
 from nakama_kun.tools.safety import assert_within_workspace

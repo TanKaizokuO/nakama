@@ -5,13 +5,12 @@ import os
 import shutil
 import subprocess
 import tomllib
-from datetime import datetime, UTC
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
 
-from nakama_kun.workspace.scanner import DirectoryScanner
 from nakama_kun.workspace.analyzer import WorkspaceAnalyzer
-from nakama_kun.workspace.models import ProjectSnapshot, GitInfo, TestInfo
+from nakama_kun.workspace.models import GitInfo, ProjectSnapshot, TestInfo
+from nakama_kun.workspace.scanner import DirectoryScanner
 
 
 class WorkspaceScanner:
@@ -43,10 +42,9 @@ class WorkspaceScanner:
         for file_info in scan_result.files:
             # Match files in the root or direct subdirectories (e.g. src/main.py, src/nakama_kun/main.py)
             p = Path(file_info.path)
-            if p.name in common_entrypoint_names:
-                # Limit to root or top-level / direct subfolders to avoid deep nested unrelated files
-                if len(p.parts) <= 3:
-                    entrypoints.append(file_info.path)
+            # Limit to root or top-level / direct subfolders to avoid deep nested unrelated files
+            if p.name in common_entrypoint_names and len(p.parts) <= 3:
+                entrypoints.append(file_info.path)
 
         # 4. Discovers test directories and test files
         test_dir_names = {"tests", "test", "__tests__", "spec"}
@@ -54,9 +52,8 @@ class WorkspaceScanner:
         # Find top level folders matching test directory names
         for folder in folders:
             parts = Path(folder).parts
-            if parts and parts[0].lower() in test_dir_names:
-                if parts[0] not in test_dirs:
-                    test_dirs.append(parts[0])
+            if parts and parts[0].lower() in test_dir_names and parts[0] not in test_dirs:
+                test_dirs.append(parts[0])
 
         test_files: list[str] = []
         for file_info in scan_result.files:

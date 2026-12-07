@@ -1,12 +1,14 @@
 import threading
-from typing import Callable, List
+from collections.abc import Callable
+
 from loguru import logger
+
 from nakama_kun.telemetry.events import TelemetryEvent
 
 
 class TelemetryEventBus:
     def __init__(self) -> None:
-        self._subscribers: List[Callable[[TelemetryEvent], None]] = []
+        self._subscribers: list[Callable[[TelemetryEvent], None]] = []
         self._lock = threading.Lock()
 
     def subscribe(self, callback: Callable[[TelemetryEvent], None]) -> None:

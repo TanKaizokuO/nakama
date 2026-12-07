@@ -1,12 +1,16 @@
 from __future__ import annotations
 
-import pytest
 from unittest.mock import AsyncMock, MagicMock
 
-from nakama_kun.ai.models.message import Message
+import pytest
+
+from nakama_kun.agents.reviewer import (
+    CODE_REVIEW_PROMPT,
+    RETRIEVAL_REVIEW_PROMPT,
+    ReviewerAgent,
+)
 from nakama_kun.ai.models.response import AIResponse, TokenUsage
 from nakama_kun.orchestration.task_classifier import TASK_TYPE_RETRIEVAL
-from nakama_kun.agents.reviewer import ReviewerAgent, CODE_REVIEW_PROMPT, RETRIEVAL_REVIEW_PROMPT
 
 
 def _make_ai_response(content: str) -> AIResponse:

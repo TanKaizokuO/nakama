@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock
+
 import pytest
 
 from nakama_kun.ai.models.plan import Plan
@@ -8,7 +9,6 @@ from nakama_kun.ai.models.response import AIResponse
 from nakama_kun.orchestration.evidence import EvidenceStore
 from nakama_kun.orchestration.nodes import (
     make_final_response_node,
-    _build_retrieval_evidence_block,
 )
 from nakama_kun.orchestration.state import AgentState
 from nakama_kun.orchestration.task_classifier import TASK_TYPE_RETRIEVAL

@@ -1,11 +1,11 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import sqlite3
 from datetime import datetime
-from pathlib import Path
 
-from nakama_kun.memory.models import SuccessfulTask, FailureRecord, UserPreference
+from nakama_kun.memory.models import FailureRecord, SuccessfulTask, UserPreference
 
 
 class MemoryStore:
@@ -106,15 +106,11 @@ class SQLiteMemoryStore(MemoryStore):
             )
 
             # Alter existing tables if columns don't exist
-            try:
+            with contextlib.suppress(sqlite3.OperationalError):
                 conn.execute("ALTER TABLE successful_tasks ADD COLUMN success_frequency INTEGER DEFAULT 0;")
-            except sqlite3.OperationalError:
-                pass
 
-            try:
+            with contextlib.suppress(sqlite3.OperationalError):
                 conn.execute("ALTER TABLE failure_records ADD COLUMN failure_frequency INTEGER DEFAULT 0;")
-            except sqlite3.OperationalError:
-                pass
 
             conn.commit()
 
@@ -144,7 +140,7 @@ class SQLiteMemoryStore(MemoryStore):
 
         successes = []
         for r in rows:
-            freq = r["success_frequency"] if "success_frequency" in r.keys() else 0
+            freq = r["success_frequency"] if "success_frequency" in r.keys() else 0  # noqa: SIM118 - sqlite3.Row: `in` checks values, not keys
             successes.append(
                 SuccessfulTask(
                     goal=r["goal"],
@@ -199,7 +195,7 @@ class SQLiteMemoryStore(MemoryStore):
 
         failures = []
         for r in rows:
-            freq = r["failure_frequency"] if "failure_frequency" in r.keys() else 0
+            freq = r["failure_frequency"] if "failure_frequency" in r.keys() else 0  # noqa: SIM118 - sqlite3.Row: `in` checks values, not keys
             failures.append(
                 FailureRecord(
                     goal=r["goal"],

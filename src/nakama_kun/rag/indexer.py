@@ -1,14 +1,20 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 import re
-import math
+import sqlite3
+from datetime import UTC, datetime
 from pathlib import Path
-from datetime import datetime, UTC
+from typing import Any
+
 from loguru import logger
 
-from nakama_kun.rag.vector_store import DocumentChunk, IndexedDocument, VectorStore, ChromaVectorStore
+from nakama_kun.rag.vector_store import (
+    ChromaVectorStore,
+    DocumentChunk,
+    IndexedDocument,
+    VectorStore,
+)
 from nakama_kun.workspace.analyzer import WorkspaceAnalyzer
 from nakama_kun.workspace.scanner import DirectoryScanner
 
@@ -227,12 +233,11 @@ def chunk_text(
         # Track Markdown sections
         is_heading = False
         heading_title = ""
-        if source_type in ("markdown", "readme", "architectural_summary"):
-            if line.startswith("#"):
-                match = re.match(r"^#+\s+(.+)$", line)
-                if match:
-                    is_heading = True
-                    heading_title = match.group(1).strip()
+        if source_type in ("markdown", "readme", "architectural_summary") and line.startswith("#"):
+            match = re.match(r"^#+\s+(.+)$", line)
+            if match:
+                is_heading = True
+                heading_title = match.group(1).strip()
 
         # If it is a heading, and we already have some content, split before the heading
         if is_heading and current_chunk_len > 0:

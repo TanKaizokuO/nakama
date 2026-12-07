@@ -27,7 +27,6 @@ from typing import Any
 
 from nakama_kun.orchestration.task_classifier import TaskType
 
-
 # ---------------------------------------------------------------------------
 # Result dataclass
 # ---------------------------------------------------------------------------

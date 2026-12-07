@@ -1,19 +1,19 @@
 from __future__ import annotations
 
 import contextlib
-import json
 import hashlib
+import json
 from pathlib import Path
-from loguru import logger
 
 import chromadb
+from loguru import logger
 
 from nakama_kun.config.memory import MemorySettings
 from nakama_kun.config.rag import RAGSettings
+from nakama_kun.memory.models import FailureRecord, SuccessfulTask
+from nakama_kun.memory.sqlite_store import MemoryStore
 from nakama_kun.rag import get_embedding_provider
 from nakama_kun.rag.vector_store import ChromaEmbeddingWrapper
-from nakama_kun.memory.models import SuccessfulTask, FailureRecord
-from nakama_kun.memory.sqlite_store import MemoryStore
 
 
 class MemoryIndexer:

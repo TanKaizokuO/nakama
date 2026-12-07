@@ -67,15 +67,21 @@ class SupervisorAgent(BaseAgent):
 
             # Check test failures
             test_rep = state.get("test_report")
-            if agent_name == "TestAgent" and test_rep:
-                if (test_rep.failed or 0) > 0 or (test_rep.errors or 0) > 0:
-                    is_fail = True
+            if (
+                agent_name == "TestAgent"
+                and test_rep
+                and ((test_rep.failed or 0) > 0 or (test_rep.errors or 0) > 0)
+            ):
+                is_fail = True
 
             # Check security vulnerabilities
             sec_rep = state.get("security_report")
-            if agent_name == "SecurityAgent" and sec_rep:
-                if (sec_rep.vulnerabilities or []) or (sec_rep.blocked_actions or []):
-                    is_fail = True
+            if (
+                agent_name == "SecurityAgent"
+                and sec_rep
+                and ((sec_rep.vulnerabilities or []) or (sec_rep.blocked_actions or []))
+            ):
+                is_fail = True
 
             if is_fail:
                 fail_counts[agent_name] = fail_counts.get(agent_name, 0) + 1

@@ -96,7 +96,12 @@ class TestAgentLoop:
     @pytest.fixture(autouse=True)
     def mock_agents(self) -> Any:
         from unittest.mock import patch
-        from nakama_kun.agents.models import RetrievalPackage, TestExecutionReport, SecurityReport
+
+        from nakama_kun.agents.models import (
+            RetrievalPackage,
+            SecurityReport,
+            TestExecutionReport,
+        )
         
         async def mock_retriever_execute(state: dict[str, Any]) -> dict[str, Any]:
             pkg = RetrievalPackage(

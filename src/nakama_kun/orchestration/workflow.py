@@ -11,12 +11,12 @@ from nakama_kun.orchestration.nodes import (
     make_coder_agent_node,
     make_final_response_node,
     make_planner_agent_node,
-    make_reviewer_agent_node,
-    make_verifier_agent_node,
     make_retriever_agent_node,
-    make_test_agent_node,
+    make_reviewer_agent_node,
     make_security_agent_node,
     make_supervisor_agent_node,
+    make_test_agent_node,
+    make_verifier_agent_node,
 )
 from nakama_kun.orchestration.state import AgentState
 from nakama_kun.tools import ToolRegistry, ToolRouter
@@ -162,6 +162,7 @@ def route_after_coder(state: AgentState) -> str:
 
 def wrap_node_with_telemetry(node_name: str, node_func: Any) -> Any:
     from langchain_core.runnables import RunnableConfig
+
     from nakama_kun.utils.telemetry import TelemetryCollector
 
     async def wrapper(state: Any, config: RunnableConfig = None) -> Any:

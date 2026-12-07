@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import os
 import re
-import urllib.request
 import urllib.parse
+import urllib.request
+
 from mcp.server.fastmcp import FastMCP
 
 mcp = FastMCP("browser")

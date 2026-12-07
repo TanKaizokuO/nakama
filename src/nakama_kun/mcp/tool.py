@@ -90,8 +90,9 @@ class MCPTool(BaseTool):
 
     async def execute(self, **kwargs: Any) -> ToolResult:
         import time
-        from nakama_kun.mcp.telemetry import MCPTelemetry
+
         from nakama_kun.mcp.safety import MCPSafetyControls
+        from nakama_kun.mcp.telemetry import MCPTelemetry
 
         start_time = time.time()
         is_mutating = is_mutating_tool(self.original_name) or is_mutating_tool(self.name)

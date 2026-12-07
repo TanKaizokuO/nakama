@@ -1,6 +1,5 @@
 import logging
 from pathlib import Path
-from typing import Optional
 
 import pypdf
 
@@ -52,7 +51,7 @@ def parse_document_structure(text: str) -> dict:
     """
     lines = text.split("\n")
     sections: dict[str, list[str]] = {}
-    current_section: Optional[str] = None
+    current_section: str | None = None
     # Section indicators (case-insensitive)
     section_keywords = [
         "abstract",

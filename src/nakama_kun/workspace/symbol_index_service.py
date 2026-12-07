@@ -1,13 +1,14 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import os
-from datetime import datetime, UTC
+from datetime import UTC, datetime
 from pathlib import Path
 
+from nakama_kun.workspace.models import Symbol
 from nakama_kun.workspace.scanner import DirectoryScanner
 from nakama_kun.workspace.symbol_extractor import PythonSymbolExtractor
-from nakama_kun.workspace.models import Symbol
 
 
 class SymbolIndexService:
@@ -31,10 +32,8 @@ class SymbolIndexService:
         for path in py_files:
             full_path = self.workspace_root / path
             if full_path.exists():
-                try:
+                with contextlib.suppress(OSError):
                     current_mtimes[path] = full_path.stat().st_mtime
-                except OSError:
-                    pass
 
         # 3. Check if we can load from cache
         if self._is_cache_valid(current_mtimes):

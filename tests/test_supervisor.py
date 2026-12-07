@@ -1,21 +1,17 @@
 from __future__ import annotations
 
-import json
 from pathlib import Path
-from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from nakama_kun.agents.models import (
-    AgentMessage,
     SupervisorDecision,
     TaskDelegation,
     parse_supervisor_decision,
 )
 from nakama_kun.agents.registry import AgentCapabilityRegistry
 from nakama_kun.agents.supervisor import SupervisorAgent
-from nakama_kun.ai.models.message import Message
 from nakama_kun.ai.models.response import AIResponse, TokenUsage
 from nakama_kun.orchestration.state import merge_dicts, merge_lists
 from nakama_kun.orchestration.workflow import build_agent_graph

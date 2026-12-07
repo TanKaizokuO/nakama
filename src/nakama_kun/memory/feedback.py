@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from loguru import logger
+
 from nakama_kun.memory.retriever import ExperienceBundle
 from nakama_kun.memory.sqlite_store import MemoryStore
 

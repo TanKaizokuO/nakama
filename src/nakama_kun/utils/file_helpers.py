@@ -2,10 +2,9 @@
 
 import os
 from pathlib import Path
-from typing import List, Optional
 
 
-def get_home_dir() -> Optional[Path]:
+def get_home_dir() -> Path | None:
     """Return the user's home directory, or None if unavailable."""
     home = Path.home()
     if home.exists():
@@ -17,7 +16,7 @@ def get_home_dir() -> Optional[Path]:
     return None
 
 
-def get_video_extensions() -> List[str]:
+def get_video_extensions() -> list[str]:
     """Return a list of common video file extensions (lowercase, with dot)."""
     return [".mp4", ".mov", ".avi", ".mkv", ".webm", ".flv", ".wmv", ".m4v", ".3gp", ".ogv"]
 

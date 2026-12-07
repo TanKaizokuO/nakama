@@ -1,16 +1,14 @@
 from __future__ import annotations
 
 import os
-import pytest
-from unittest.mock import patch, MagicMock
+from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 from nakama_kun.mcp.auth import MCPAuthManager
-from nakama_kun.tools import ToolRegistry, ToolRouter
-
+from nakama_kun.mcp.servers.browser import mcp as browser_mcp
 from nakama_kun.mcp.servers.filesystem import mcp as filesystem_mcp
 from nakama_kun.mcp.servers.github import mcp as github_mcp
 from nakama_kun.mcp.servers.postgres import mcp as postgres_mcp
-from nakama_kun.mcp.servers.browser import mcp as browser_mcp
 
 
 def test_servers_startup_and_declaration() -> None:

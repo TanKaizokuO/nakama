@@ -12,7 +12,6 @@ from pathlib import Path
 import pytest
 from loguru import logger
 
-
 # Credentials and mode switches a developer shell may export; tests start without them.
 _HOST_ENV_NAMES = (
     "OPENROUTER_API_KEY",

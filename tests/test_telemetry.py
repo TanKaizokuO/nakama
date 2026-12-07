@@ -1,8 +1,8 @@
-import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from unittest.mock import MagicMock
+
 import pytest
+
 from nakama_kun.telemetry.event_bus import TelemetryEventBus
 from nakama_kun.telemetry.events import TelemetryEvent
 from nakama_kun.utils.telemetry import TelemetryCollector

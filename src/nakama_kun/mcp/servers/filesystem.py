@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-import os
 import glob
+import os
+
 from mcp.server.fastmcp import FastMCP
 
 mcp = FastMCP("filesystem")
@@ -16,7 +17,7 @@ def read_file(path: str) -> str:
     Usage: Retrieve the contents of a file as a string.
     """
     try:
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             return f.read()
     except Exception as e:
         return f"ERROR: Failed to read file: {e}"

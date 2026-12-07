@@ -1,12 +1,11 @@
-import asyncio
 from unittest.mock import AsyncMock, MagicMock
+
 import pytest
 
-from nakama_kun.ai.models.message import Message, ToolCall
-from nakama_kun.ai.models.response import AIResponse, TokenUsage
-from nakama_kun.orchestration.state import AgentState
-from nakama_kun.orchestration.task_classifier import TASK_TYPE_RETRIEVAL
 from nakama_kun.agents.executor import ExecutorAgent
+from nakama_kun.ai.models.message import ToolCall
+from nakama_kun.ai.models.response import AIResponse, TokenUsage
+from nakama_kun.orchestration.task_classifier import TASK_TYPE_RETRIEVAL
 from nakama_kun.tools import ToolRegistry, ToolResult, ToolRouter
 from nakama_kun.tools.interfaces import BaseTool
 

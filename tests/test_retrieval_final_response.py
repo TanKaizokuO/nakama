@@ -29,11 +29,6 @@ from nakama_kun.orchestration.task_classifier import (
     TaskType,
     classify_task,
 )
-from nakama_kun.orchestration.verification import (
-    CommandResult,
-    VerificationReport,
-)
-
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -438,7 +433,7 @@ async def test_retrieval_without_evidence_store_uses_tool_results_fallback() -> 
         ],
     )
 
-    result = await node(state)
+    await node(state)
 
     called_messages = mock_service.provider.generate.call_args[0][0]
     user_msg = next(m for m in called_messages if m.role == "user")

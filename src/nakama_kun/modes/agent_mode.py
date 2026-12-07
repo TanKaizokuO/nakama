@@ -21,12 +21,12 @@ from __future__ import annotations
 
 import asyncio
 import collections
+import contextlib
 import os
 import time
 from typing import Any
 
 import questionary
-from rich.align import Align
 from rich.layout import Layout
 from rich.live import Live
 from rich.markdown import Markdown
@@ -48,7 +48,6 @@ from nakama_kun.modes.base import BaseMode
 from nakama_kun.tools import ToolRegistry, ToolRouter, build_default_registry
 from nakama_kun.ui.console import console
 from nakama_kun.ui.menus import _MENU_STYLE
-
 
 # ---------------------------------------------------------------------------
 # Node label mapping: internal graph name → human-readable short label
@@ -265,8 +264,12 @@ class AgentMode(BaseMode):
         start_time_val = time.time()
         token_start = request_start_time_ctx.set(start_time_val)
 
-        from nakama_kun.utils.telemetry_events import RequestStarted, TaskClassified, WorkflowSelected
         from nakama_kun.orchestration.task_classifier import TaskClassifier
+        from nakama_kun.utils.telemetry_events import (
+            RequestStarted,
+            TaskClassified,
+            WorkflowSelected,
+        )
         
         telemetry = TelemetryCollector.get_instance()
         telemetry.reset_for_request(req_id, start_time_val)
@@ -289,8 +292,6 @@ class AgentMode(BaseMode):
         # ── Timeline & debug log buffers ───────────────────────────────
         timeline_events: collections.deque[str] = collections.deque(maxlen=200)
         verbose_logs: collections.deque[str] = collections.deque(maxlen=500)
-
-        session_start: float = time.monotonic()
 
         def _ts() -> str:
             return time.strftime("%H:%M:%S")
@@ -701,9 +702,8 @@ class AgentMode(BaseMode):
 
                         last_node[0] = node_name
 
-                        if node_name == "final_response":
-                            if node_data.get("final_response"):
-                                final_answer[0] = node_data["final_response"]
+                        if node_name == "final_response" and node_data.get("final_response"):
+                            final_answer[0] = node_data["final_response"]
 
                         if "tool_results" in node_data and node_data["tool_results"]:
                             latest_tool = node_data["tool_results"][-1]
@@ -754,9 +754,8 @@ class AgentMode(BaseMode):
                             last_node[0] = node_name
 
                             # Extract final response if this is the final_response node
-                            if node_name == "final_response":
-                                if node_data.get("final_response"):
-                                    final_answer[0] = node_data["final_response"]
+                            if node_name == "final_response" and node_data.get("final_response"):
+                                final_answer[0] = node_data["final_response"]
 
                             # Capture tool call events for timeline
                             if "tool_results" in node_data and node_data["tool_results"]:
@@ -804,10 +803,8 @@ class AgentMode(BaseMode):
 
             stop_clock.set()
             clock_task.cancel()
-            try:
+            with contextlib.suppress(asyncio.CancelledError):
                 await clock_task
-            except asyncio.CancelledError:
-                pass
             logger.remove(sink_id)
 
         return final_answer[0]

@@ -1,22 +1,19 @@
 from __future__ import annotations
 
 import json
-import hashlib
-from collections import Counter
-from datetime import datetime, UTC
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+
+import chromadb
 from loguru import logger
 from pydantic import BaseModel, Field
 
-import chromadb
-
 from nakama_kun.config.memory import MemorySettings
 from nakama_kun.config.rag import RAGSettings
+from nakama_kun.memory.models import FailureRecord, SuccessfulTask, UserPreference
+from nakama_kun.memory.sqlite_store import MemoryStore
 from nakama_kun.rag import get_embedding_provider
 from nakama_kun.rag.vector_store import ChromaEmbeddingWrapper
-from nakama_kun.memory.models import SuccessfulTask, FailureRecord, UserPreference
-from nakama_kun.memory.sqlite_store import MemoryStore
 
 
 class ExperienceBundle(BaseModel):

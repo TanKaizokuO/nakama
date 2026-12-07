@@ -193,20 +193,19 @@ async def _run_ask_logic(
             )
         except Exception as exc:
             logger.error(f"Error in ask logic: {exc}")
-            raise exc
-        try:
-            await context.bot.edit_message_text(
-                chat_id=chat_id,
-                message_id=status_msg.message_id,
-                text=f"❌ *Error*: {exc}",
-                parse_mode="Markdown",
-            )
-        except Exception:
-            await context.bot.edit_message_text(
-                chat_id=chat_id,
-                message_id=status_msg.message_id,
-                text=f"❌ Error: {exc}",
-            )
+            try:
+                await context.bot.edit_message_text(
+                    chat_id=chat_id,
+                    message_id=status_msg.message_id,
+                    text=f"❌ *Error*: {exc}",
+                    parse_mode="Markdown",
+                )
+            except Exception:
+                await context.bot.edit_message_text(
+                    chat_id=chat_id,
+                    message_id=status_msg.message_id,
+                    text=f"❌ Error: {exc}",
+                )
 
 
 @authorized_only
@@ -282,20 +281,19 @@ async def plan_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             )
         except Exception as exc:
             logger.error(f"Error in plan logic: {exc}")
-            raise exc
-        try:
-            await context.bot.edit_message_text(
-                chat_id=chat_id,
-                message_id=status_msg.message_id,
-                text=f"❌ *Error*: {exc}",
-                parse_mode="Markdown",
-            )
-        except Exception:
-            await context.bot.edit_message_text(
-                chat_id=chat_id,
-                message_id=status_msg.message_id,
-                text=f"❌ Error: {exc}",
-            )
+            try:
+                await context.bot.edit_message_text(
+                    chat_id=chat_id,
+                    message_id=status_msg.message_id,
+                    text=f"❌ *Error*: {exc}",
+                    parse_mode="Markdown",
+                )
+            except Exception:
+                await context.bot.edit_message_text(
+                    chat_id=chat_id,
+                    message_id=status_msg.message_id,
+                    text=f"❌ Error: {exc}",
+                )
 
 
 def format_plan_as_markdown(plan: Any) -> str:

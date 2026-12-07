@@ -4,9 +4,9 @@ import os
 from pathlib import Path
 from typing import Any
 
-from nakama_kun.workspace.analyzer import ProjectAnalysis, WorkspaceAnalyzer
-from nakama_kun.workspace.scanner import DirectoryScanner
+from nakama_kun.workspace.analyzer import WorkspaceAnalyzer
 from nakama_kun.workspace.models import ProjectSnapshot
+from nakama_kun.workspace.scanner import DirectoryScanner
 
 
 class WorkspaceContextBuilder:
@@ -54,7 +54,9 @@ class WorkspaceContextBuilder:
             if arch_summary_path.exists():
                 arch_summary = arch_summary_path.read_text(encoding="utf-8")
             else:
-                from nakama_kun.workspace.architecture_summary import ArchitectureSummaryBuilder
+                from nakama_kun.workspace.architecture_summary import (
+                    ArchitectureSummaryBuilder,
+                )
                 builder = ArchitectureSummaryBuilder(self.workspace_root)
                 arch_summary = builder.build_and_cache_summary(
                     snapshot, analyzer.index_service.symbols, analyzer.graph
@@ -72,11 +74,12 @@ class WorkspaceContextBuilder:
             relevant_symbols = []
             matched_files = set()
             for sym in analyzer.index_service.symbols:
-                if sym.type != "import":
-                    # Match name exactly or case-insensitively
-                    if sym.name in words or sym.name.lower() in [w.lower() for w in words]:
-                        relevant_symbols.append(sym)
-                        matched_files.add(sym.file)
+                # Match name exactly or case-insensitively
+                if sym.type != "import" and (
+                    sym.name in words or sym.name.lower() in [w.lower() for w in words]
+                ):
+                    relevant_symbols.append(sym)
+                    matched_files.add(sym.file)
             
             # Also match files mentioned in the goal
             for f in snapshot.files:

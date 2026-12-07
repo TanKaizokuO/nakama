@@ -1,16 +1,17 @@
 from __future__ import annotations
 
-import time
+import json
 import math
 import os
 import re
-import json
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
 from loguru import logger
 
-from nakama_kun.rag.vector_store import DocumentChunk, VectorStore, ChromaVectorStore
+from nakama_kun.rag.vector_store import ChromaVectorStore, DocumentChunk, VectorStore
 
 
 @dataclass
@@ -59,7 +60,7 @@ class BGEReranker:
             scores = self._model.predict(pairs)
             
             results = []
-            for chunk, score in zip(chunks, scores):
+            for chunk, score in zip(chunks, scores, strict=False):
                 try:
                     norm_score = 1.0 / (1.0 + math.exp(-float(score)))
                 except OverflowError:
@@ -221,7 +222,6 @@ class ContextAssembler:
 
         for block in merged_blocks:
             path = block["path"]
-            source_type = block["source_type"]
             symbols = block["symbols"]
             section_title = block["section_title"]
             content = block["content"]
@@ -419,7 +419,7 @@ def summarize_chunk_content(content: str, source_type: str) -> str:
         else:
             return "\n".join(lines[:8])
     else:
-        non_empty = [l.strip() for l in lines if l.strip()]
+        non_empty = [ln.strip() for ln in lines if ln.strip()]
         return "\n".join(non_empty[:8])
 
 
@@ -482,9 +482,7 @@ class Retriever:
                 if any(sym in strategy.prioritized_symbols for sym in chunk_symbols):
                     final_score += 0.20
                     
-                if strategy.code_preferred and chunk.source_type in ("python_source", "test"):
-                    final_score += 0.10
-                elif not strategy.code_preferred and chunk.source_type in ("documentation", "readme", "markdown", "architectural_summary"):
+                if strategy.code_preferred and chunk.source_type in ("python_source", "test") or not strategy.code_preferred and chunk.source_type in ("documentation", "readme", "markdown", "architectural_summary"):
                     final_score += 0.10
                     
                 boosted.append((chunk, final_score))
@@ -596,19 +594,13 @@ class Retriever:
             for chunk in candidates:
                 keep = True
                 
-                if "source_type" in filters and chunk.source_type != filters["source_type"]:
-                    keep = False
-                elif "type" in filters and chunk.source_type != filters["type"]:
+                if "source_type" in filters and chunk.source_type != filters["source_type"] or "type" in filters and chunk.source_type != filters["type"]:
                     keep = False
                     
-                if "document_category" in filters and chunk.metadata.get("document_type") != filters["document_category"]:
-                    keep = False
-                elif "document_type" in filters and chunk.metadata.get("document_type") != filters["document_type"]:
+                if "document_category" in filters and chunk.metadata.get("document_type") != filters["document_category"] or "document_type" in filters and chunk.metadata.get("document_type") != filters["document_type"]:
                     keep = False
 
-                if "source_path" in filters and filters["source_path"] not in chunk.source_path:
-                    keep = False
-                elif "path" in filters and filters["path"] not in chunk.source_path:
+                if "source_path" in filters and filters["source_path"] not in chunk.source_path or "path" in filters and filters["path"] not in chunk.source_path:
                     keep = False
                     
                 if "symbol_name" in filters:
@@ -641,9 +633,7 @@ class Retriever:
                 chunk_symbols = [s.strip() for s in chunk_symbols if s.strip()]
                 if any(sym in strategy.prioritized_symbols for sym in chunk_symbols):
                     final_score += 0.20
-                if strategy.code_preferred and chunk.source_type in ("python_source", "test"):
-                    final_score += 0.10
-                elif not strategy.code_preferred and chunk.source_type in ("documentation", "readme", "markdown", "architectural_summary"):
+                if strategy.code_preferred and chunk.source_type in ("python_source", "test") or not strategy.code_preferred and chunk.source_type in ("documentation", "readme", "markdown", "architectural_summary"):
                     final_score += 0.10
                 boosted.append((chunk, final_score))
 

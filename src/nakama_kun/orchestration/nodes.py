@@ -1111,11 +1111,12 @@ def make_reviewer_node(chat_service: ChatService, workspace_root: str | None = N
     async def reviewer_node(state: AgentState) -> dict[str, Any]:
         res = await reviewer_node_inner(state)
         try:
-            from nakama_kun.config.memory import MemorySettings
-            from nakama_kun.memory.sqlite_store import SQLiteMemoryStore
-            from nakama_kun.memory.manager import MemoryManager
             import os
             from pathlib import Path
+
+            from nakama_kun.config.memory import MemorySettings
+            from nakama_kun.memory.manager import MemoryManager
+            from nakama_kun.memory.sqlite_store import SQLiteMemoryStore
 
             settings = MemorySettings()
             if settings.memory_enabled:
@@ -1331,10 +1332,10 @@ def _build_retrieval_fallback_response(
     """
     evidence_block = _build_retrieval_evidence_block(state)
     lines = [
-        f"# Task Result",
-        f"",
+        "# Task Result",
+        "",
         f"**Goal:** {goal}",
-        f"",
+        "",
     ]
     if evidence_block:
         lines += [

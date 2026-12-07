@@ -10,16 +10,6 @@ from __future__ import annotations
 
 import json
 import os
-from typing import Any
-
-from loguru import logger
-
-from nakama_kun.tools.interfaces import ToolResult
-from nakama_kun.tools.registry import ToolRegistry
-from nakama_kun.tools.safety import assert_within_workspace
-
-
-import json
 import re
 from typing import Any
 
@@ -27,6 +17,7 @@ from loguru import logger
 
 from nakama_kun.tools.interfaces import ToolResult
 from nakama_kun.tools.registry import ToolRegistry
+from nakama_kun.tools.safety import assert_within_workspace
 
 
 def is_mutating_command(cmd: str) -> str | None:

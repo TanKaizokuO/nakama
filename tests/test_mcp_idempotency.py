@@ -25,7 +25,6 @@ from nakama_kun.mcp.registry import MCPRegistry
 from nakama_kun.tools.interfaces import BaseTool
 from nakama_kun.tools.registry import ToolRegistry
 
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------

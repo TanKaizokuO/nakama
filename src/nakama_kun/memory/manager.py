@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, UTC
+from datetime import UTC, datetime
 from pathlib import Path
+
 from loguru import logger
 
-from nakama_kun.memory.models import SuccessfulTask, FailureRecord, UserPreference
+from nakama_kun.memory.models import FailureRecord, SuccessfulTask, UserPreference
 from nakama_kun.memory.sqlite_store import MemoryStore
 
 
@@ -15,8 +16,8 @@ class MemoryManager:
     def __init__(self, store: MemoryStore, workspace_root: str | Path | None = None) -> None:
         self.store = store
         self.workspace_root = Path(workspace_root) if workspace_root else None
-        from nakama_kun.memory.indexer import MemoryIndexer
         from nakama_kun.memory.feedback import MemoryFeedbackService
+        from nakama_kun.memory.indexer import MemoryIndexer
         self.indexer = MemoryIndexer(self.store, workspace_root=self.workspace_root)
         self.feedback_service = MemoryFeedbackService(self.store)
 

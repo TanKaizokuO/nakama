@@ -1,3 +1,4 @@
+import contextlib
 import os
 
 from loguru import logger
@@ -8,10 +9,8 @@ os.makedirs(log_dir, exist_ok=True)
 log_file = os.path.join(log_dir, "nakama_kun.log")
 
 # Setup logger configuration
-try:
+with contextlib.suppress(Exception):
     logger.remove(0)
-except Exception:
-    pass
 
 _log_sink_id = logger.add(
     log_file,

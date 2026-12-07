@@ -11,7 +11,6 @@ from nakama_kun.agents.executor import ExecutorAgent
 from nakama_kun.agents.planner import PlannerAgent
 from nakama_kun.agents.reviewer import ReviewerAgent, parse_reviewer_handoff
 from nakama_kun.ai.models.message import ToolCall
-from nakama_kun.ai.models.plan import Plan
 from nakama_kun.ai.models.response import AIResponse
 from nakama_kun.ai.services.chat_service import ChatService
 from nakama_kun.orchestration.verification import (

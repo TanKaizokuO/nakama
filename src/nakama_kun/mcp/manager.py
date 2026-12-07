@@ -5,10 +5,10 @@ from typing import Any
 from loguru import logger
 
 from nakama_kun.config.mcp import MCPSettings
-from nakama_kun.mcp.client import MCPClient
-from nakama_kun.mcp.tool import MCPTool
 from nakama_kun.mcp.abstractions import MCPServer, MCPServerStatus
+from nakama_kun.mcp.client import MCPClient
 from nakama_kun.mcp.registry import MCPRegistry
+from nakama_kun.mcp.tool import MCPTool
 
 
 class MCPManager:

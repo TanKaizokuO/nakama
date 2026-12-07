@@ -1,17 +1,15 @@
 from __future__ import annotations
 
-import json
-import os
-import shutil
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+
 import pytest
 
-from nakama_kun.memory.models import SuccessfulTask, FailureRecord, UserPreference
-from nakama_kun.memory.sqlite_store import SQLiteMemoryStore
-from nakama_kun.memory.manager import MemoryManager
-from nakama_kun.memory.retriever import ExperienceBundle, ExperienceRetriever
 from nakama_kun.memory.indexer import MemoryIndexer
+from nakama_kun.memory.manager import MemoryManager
+from nakama_kun.memory.models import SuccessfulTask
+from nakama_kun.memory.retriever import ExperienceRetriever
+from nakama_kun.memory.sqlite_store import SQLiteMemoryStore
 
 
 @pytest.fixture
@@ -95,7 +93,7 @@ def test_unrelated_goals_retrieval(
     indexer.index_success(task)
 
     # Search with a completely unrelated query
-    results = retriever.search_successes("React button component", limit=5)
+    retriever.search_successes("React button component", limit=5)
     # The Maryland MD5 hashing fallback or standard embeddings should score it very low/zero
     # Since they share no overlapping words in fallback, similarity is 0.0, score is 0.5 * 0.5 + 0.3 * 1.0 = 0.55
     # Let's ensure it's not the top/exact match or that the results list is empty if we filter, or that it ranks correctly.

@@ -72,7 +72,7 @@ def load_env_vars() -> None:
     except ImportError:
         # Fallback manual parser in case python-dotenv is not installed
         try:
-            with open(env_file, "r", encoding="utf-8") as f:
+            with open(env_file, encoding="utf-8") as f:
                 for line in f:
                     line = line.strip()
                     if not line or line.startswith("#"):

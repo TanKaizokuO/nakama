@@ -34,6 +34,7 @@ from nakama_kun.web.service_wiring import (
     pending_approvals,
 )
 
+
 @contextlib.asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     """Attach the telemetry log sink for the app's lifetime and detach it on shutdown."""
@@ -314,8 +315,8 @@ async def run_web_ask_flow(websocket: WebSocket, ctx: Any, text: str) -> None:
     """Run Ask Mode token-by-token stream over websocket."""
     from nakama_kun.ai.prompts.system_prompt import ASK_SYSTEM_PROMPT
     from nakama_kun.rag import get_retriever
-    from nakama_kun.workspace.context import WorkspaceContextBuilder
     from nakama_kun.utils.telemetry import request_context
+    from nakama_kun.workspace.context import WorkspaceContextBuilder
 
     try:
         with request_context(text, session_id="web", workflow="rag_chat"):

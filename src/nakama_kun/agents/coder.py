@@ -1,16 +1,16 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from loguru import logger
 
 from nakama_kun.agents.base import BaseAgent
+from nakama_kun.agents.models import CoderHandoff
 from nakama_kun.ai.models.message import Message
 from nakama_kun.ai.services.chat_service import ChatService
 from nakama_kun.orchestration.goal_satisfaction import check_goal_satisfaction
-import re
-from nakama_kun.agents.models import CoderHandoff
 from nakama_kun.tools import ToolRegistry, ToolResult, ToolRouter
 
 

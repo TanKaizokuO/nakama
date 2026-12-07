@@ -14,9 +14,6 @@ from __future__ import annotations
 import json
 import os
 import time
-import uuid
-from pathlib import Path
-from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -41,7 +38,6 @@ from nakama_kun.utils.telemetry_events import (
     VerificationStarted,
     WorkflowSelected,
 )
-
 
 # ============================================================
 # Helpers
@@ -456,7 +452,7 @@ class TestRequestContextIntegration:
         assert log_path.exists()
 
         lines = log_path.read_text().strip().splitlines()
-        events = [json.loads(l)["event"] for l in lines]
+        events = [json.loads(ln)["event"] for ln in lines]
         assert "request_start" in events
         assert "tool_execution" in events
         assert "request_complete" in events
@@ -474,10 +470,10 @@ class TestRequestContextIntegration:
 
         log_path = tmp_path / "nakama_telemetry.jsonl"
         lines = log_path.read_text().strip().splitlines()
-        events = [json.loads(l)["event"] for l in lines]
+        events = [json.loads(ln)["event"] for ln in lines]
         assert "request_complete" in events
 
         # The completed event should mark success=False
-        completed = [json.loads(l) for l in lines if json.loads(l).get("event") == "request_complete"]
+        completed = [json.loads(ln) for ln in lines if json.loads(ln).get("event") == "request_complete"]
         assert len(completed) >= 1
         assert completed[-1].get("success") is False

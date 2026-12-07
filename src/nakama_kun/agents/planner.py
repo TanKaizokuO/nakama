@@ -99,9 +99,9 @@ class PlannerAgent(BaseAgent):
         bundle = None
         try:
             from nakama_kun.config.memory import MemorySettings
-            from nakama_kun.memory.sqlite_store import SQLiteMemoryStore
-            from nakama_kun.memory.retriever import ExperienceRetriever
             from nakama_kun.memory.experience_planner import ExperienceAwarePlanner
+            from nakama_kun.memory.retriever import ExperienceRetriever
+            from nakama_kun.memory.sqlite_store import SQLiteMemoryStore
 
             settings = MemorySettings()
             if settings.memory_enabled:

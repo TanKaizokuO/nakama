@@ -9,11 +9,8 @@ import pytest
 
 from nakama_kun.agents.base import BaseAgent
 from nakama_kun.agents.planner import PlannerAgent
-from nakama_kun.agents.coder import CoderAgent
-from nakama_kun.agents.verifier import VerifierAgent
 from nakama_kun.agents.reviewer import ReviewerAgent
-from nakama_kun.ai.models.message import Message, ToolCall
-from nakama_kun.ai.models.plan import Plan
+from nakama_kun.agents.verifier import VerifierAgent
 from nakama_kun.ai.models.response import AIResponse
 from nakama_kun.ai.services.chat_service import ChatService
 from nakama_kun.orchestration.workflow import build_agent_graph

@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 from typing import Any
+
 from loguru import logger
 
 from nakama_kun.agents.base import BaseAgent
 from nakama_kun.agents.prompts import VERIFIER_AGENT_PROMPT
 from nakama_kun.ai.models.message import Message
-from nakama_kun.orchestration.verification import VerificationLayer
 from nakama_kun.orchestration.evidence import build_evidence_store
+from nakama_kun.orchestration.verification import VerificationLayer
 
 
 def _paths_match(expected: str, actual: str) -> bool:

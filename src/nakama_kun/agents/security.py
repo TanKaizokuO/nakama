@@ -1,9 +1,8 @@
 from __future__ import annotations
 
 import re
-import os
-import json
 from typing import Any
+
 from loguru import logger
 
 from nakama_kun.agents.base import BaseAgent
@@ -29,7 +28,6 @@ class SecurityAgent(BaseAgent):
 
         # Gather context
         proposals = state.get("coder_proposals") or []
-        created_artifacts = state.get("created_artifacts") or []
         tool_results = state.get("tool_results") or []
 
         # 1. Rule-Based Deterministic Scan
@@ -43,7 +41,6 @@ class SecurityAgent(BaseAgent):
             r"(api[_-]?key|password|secret|passwd|token|private[_-]?key|credential|auth[_-]?token|signature)\s*[:=]\s*['\"][a-zA-Z0-9_\-\.\:\/]{8,}['\"]",
             re.IGNORECASE
         )
-        base64_regex = re.compile(r"['\"](?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?['\"]")
 
         # Unsafe command detection pattern
         unsafe_cmd_regex = re.compile(
@@ -70,7 +67,6 @@ class SecurityAgent(BaseAgent):
         for tr in tool_results:
             tool_name = tr.get("tool") or ""
             args = tr.get("arguments") or {}
-            success = tr.get("success", False)
 
             if tool_name == "run_command":
                 cmd = ""

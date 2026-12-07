@@ -1,18 +1,19 @@
 from __future__ import annotations
 
 import asyncio
-from unittest.mock import AsyncMock, MagicMock, patch
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock, patch
+
 import pytest
 from fastapi.testclient import TestClient
 from loguru import logger
 
+from nakama_kun.safety.models import FileChangeProposal
 from nakama_kun.utils.telemetry import TelemetryCollector
 from nakama_kun.web.app import app, lifespan
 from nakama_kun.web.auth import get_session_token
 from nakama_kun.web.service_wiring import get_web_context, pending_approvals
-from nakama_kun.safety.models import FileChangeProposal
 
 
 @pytest.fixture

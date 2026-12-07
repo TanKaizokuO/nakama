@@ -7,10 +7,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from nakama_kun.agents.models import RetrievalPackage, TestExecutionReport
 from nakama_kun.agents.retriever import RetrieverAgent
 from nakama_kun.agents.test_agent import TestAgent
-from nakama_kun.agents.models import RetrievalPackage, TestExecutionReport
-from nakama_kun.ai.models.message import Message, ToolCall
+from nakama_kun.ai.models.message import ToolCall
 from nakama_kun.ai.models.response import AIResponse
 from nakama_kun.ai.services.chat_service import ChatService
 from nakama_kun.orchestration.workflow import build_agent_graph

@@ -99,7 +99,6 @@ class ReviewerAgent(BaseAgent):
     """Reviewer Agent evaluates verification reports to approve or reject tasks."""
 
     def __init__(self, chat_service: Any) -> None:
-        from nakama_kun.agents.prompts import REVIEWER_AGENT_PROMPT
         super().__init__(
             name="ReviewerAgent",
             role="reviewer",

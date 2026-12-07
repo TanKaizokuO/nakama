@@ -3,15 +3,16 @@ from __future__ import annotations
 import os
 from pathlib import Path
 from unittest.mock import MagicMock, patch
+
 import pytest
 
+from nakama_kun.mcp.registry import MCPRegistry
+from nakama_kun.mcp.tool import MCPTool
 from nakama_kun.tools.core.read_file import ReadFileTool
+from nakama_kun.tools.exceptions import PathEscapeError
 from nakama_kun.tools.registry import ToolRegistry
 from nakama_kun.tools.router import ToolRouter
 from nakama_kun.tools.safety import assert_within_workspace
-from nakama_kun.tools.exceptions import PathEscapeError
-from nakama_kun.mcp.registry import MCPRegistry
-from nakama_kun.mcp.tool import MCPTool
 
 
 @pytest.fixture

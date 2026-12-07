@@ -1,19 +1,16 @@
 from __future__ import annotations
 
-import asyncio
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from nakama_kun.agents.models import AgentMessage, SecurityReport
+from nakama_kun.agents.communication import AgentCommunicationLayer
+from nakama_kun.agents.models import SecurityReport
 from nakama_kun.agents.security import SecurityAgent
 from nakama_kun.agents.workspace import AgentWorkspace
-from nakama_kun.agents.communication import AgentCommunicationLayer
 from nakama_kun.ai.models.message import Message
 from nakama_kun.ai.models.response import AIResponse, TokenUsage
-from nakama_kun.orchestration.evidence import EvidenceStore, build_evidence_store
-from nakama_kun.orchestration.state import AgentState
 from nakama_kun.orchestration.workflow import build_agent_graph
 from nakama_kun.tools import ToolRegistry, ToolRouter
 

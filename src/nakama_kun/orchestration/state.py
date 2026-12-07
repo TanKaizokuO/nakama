@@ -3,9 +3,14 @@ from __future__ import annotations
 import operator
 from typing import Annotated, Any, TypedDict
 
+from nakama_kun.agents.models import (
+    AgentMessage,
+    RetrievalPackage,
+    SecurityReport,
+    TestExecutionReport,
+)
 from nakama_kun.ai.models.message import Message
 from nakama_kun.ai.models.plan import Plan
-from nakama_kun.agents.models import RetrievalPackage, TestExecutionReport, AgentMessage, SecurityReport
 from nakama_kun.orchestration.evidence import EvidenceStore
 from nakama_kun.orchestration.task_classifier import TaskType
 from nakama_kun.orchestration.verification import VerificationReport

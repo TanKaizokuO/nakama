@@ -215,7 +215,9 @@ The full autonomous agent execution graph. You define a goal, and Nakama-kun pla
 Hands-free voice interaction. Speak your goal; Nakama-kun transcribes it (Whisper STT), routes it to Ask/Plan/Agent, and speaks the result back (ElevenLabs TTS).
 
 #### 🌐 Web Interface
-A browser-based FastAPI dashboard with token-based session authentication. Auto-opens in your browser on startup.
+A browser-based FastAPI dashboard. It auto-opens a clean URL (no credential in it) and the terminal prints a one-time sign-in code. Paste the code when the page asks. The server exchanges it once, within 15 minutes, for an `HttpOnly`, `SameSite=Strict` session cookie, adding `Secure` over TLS. The session lasts 12 hours and ends when the server restarts. Nothing is kept in `localStorage`.
+
+Only the bound origin can use the API and the WebSocket. The `Host` header must match the bind (`127.0.0.1:<port>`, `localhost:<port>`, or `[::1]:<port>`). State-changing requests and the WebSocket handshake must also send an exact same-origin `Origin`. CORS is disabled. Non-loopback binds are refused unless you pass `--ssl-certfile` and `--ssl-keyfile`. Old `?token=` bookmarks no longer authenticate.
 
 ### Management Commands
 

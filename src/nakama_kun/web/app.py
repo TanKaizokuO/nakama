@@ -11,10 +11,11 @@ from fastapi import (
     FastAPI,
     HTTPException,
     Query,
+    Request,
+    Response,
     WebSocket,
     WebSocketDisconnect,
 )
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from loguru import logger
 from pydantic import BaseModel
@@ -25,8 +26,11 @@ from nakama_kun.orchestration.nodes import RESEARCH_THRESHOLD
 from nakama_kun.orchestration.workflow import build_agent_graph
 from nakama_kun.tools.safety import assert_within_workspace
 from nakama_kun.web.auth import (
-    check_auth_token,
+    SESSION_COOKIE,
+    check_request_origin,
     check_websocket_auth,
+    require_session,
+    session_manager,
 )
 from nakama_kun.web.service_wiring import (
     active_connections,
@@ -54,32 +58,56 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Allow CORS for development environments
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_headers=["*"],
-    allow_methods=["*"],
-)
+# No CORS middleware: the dashboard is same-origin only, so browsers refuse
+# cross-site reads, and require_session rejects cross-site writes by Origin.
 
 
 class PromptRequest(BaseModel):
     text: str
 
 
+class BootstrapRequest(BaseModel):
+    code: str
+
+
+# ---------------------------------------------------------------------------
+# Session bootstrap
+# ---------------------------------------------------------------------------
+
+@app.post("/api/session", status_code=204)
+async def create_session(body: BootstrapRequest, request: Request) -> Response:
+    """Exchange the one-time bootstrap code for an HttpOnly session cookie."""
+    check_request_origin(request)
+    session_id = session_manager.exchange_bootstrap(body.code)
+    if session_id is None:
+        logger.warning("Web bootstrap refused: invalid, expired or already used code")
+        raise HTTPException(status_code=401, detail="Invalid or expired bootstrap code")
+    response = Response(status_code=204)
+    response.set_cookie(
+        SESSION_COOKIE,
+        session_id,
+        max_age=int(session_manager.session_ttl),
+        path="/",
+        httponly=True,
+        samesite="strict",
+        secure=request.url.scheme == "https",
+    )
+    logger.info("Web bootstrap accepted; session cookie issued")
+    return response
+
+
 # ---------------------------------------------------------------------------
 # API Endpoints
 # ---------------------------------------------------------------------------
 
-@app.get("/api/telemetry/metrics", dependencies=[Depends(check_auth_token)])
+@app.get("/api/telemetry/metrics", dependencies=[Depends(require_session)])
 async def get_telemetry_metrics() -> dict[str, Any]:
     """Retrieve real-time telemetry metrics for the dashboard."""
     from nakama_kun.utils.telemetry import TelemetryCollector
     return TelemetryCollector.get_instance().get_aggregated_metrics()
 
 
-@app.get("/api/status", dependencies=[Depends(check_auth_token)])
+@app.get("/api/status", dependencies=[Depends(require_session)])
 async def get_status() -> dict[str, Any]:
     """Retrieve current service configuration, tool status, and RAG/MCP metadata."""
     ctx = get_web_context()
@@ -104,7 +132,7 @@ async def get_status() -> dict[str, Any]:
     }
 
 
-@app.get("/api/workspace/files", dependencies=[Depends(check_auth_token)])
+@app.get("/api/workspace/files", dependencies=[Depends(require_session)])
 async def list_workspace_files() -> list[dict[str, Any]]:
     """Recursively list all files in the workspace (excluding common ignores)."""
     ctx = get_web_context()
@@ -131,7 +159,7 @@ async def list_workspace_files() -> list[dict[str, Any]]:
     return files_list
 
 
-@app.get("/api/workspace/file", dependencies=[Depends(check_auth_token)])
+@app.get("/api/workspace/file", dependencies=[Depends(require_session)])
 async def get_file_content(path: str = Query(..., description="Relative file path")) -> dict[str, Any]:
     """Retrieve content of a file inside the workspace safely."""
     ctx = get_web_context()
@@ -147,7 +175,7 @@ async def get_file_content(path: str = Query(..., description="Relative file pat
         raise HTTPException(status_code=400, detail=str(e)) from e
 
 
-@app.get("/api/memory/conversations", dependencies=[Depends(check_auth_token)])
+@app.get("/api/memory/conversations", dependencies=[Depends(require_session)])
 async def get_conversations() -> list[dict[str, Any]]:
     """List recent SQLite conversations."""
     ctx = get_web_context()
@@ -157,7 +185,7 @@ async def get_conversations() -> list[dict[str, Any]]:
         raise HTTPException(status_code=500, detail=f"Failed to fetch conversations: {e}") from e
 
 
-@app.get("/api/memory/conversations/{id}/messages", dependencies=[Depends(check_auth_token)])
+@app.get("/api/memory/conversations/{id}/messages", dependencies=[Depends(require_session)])
 async def get_conversation_messages(id: str) -> list[dict[str, Any]]:
     """Retrieve message history for a conversation."""
     ctx = get_web_context()
@@ -168,7 +196,7 @@ async def get_conversation_messages(id: str) -> list[dict[str, Any]]:
         raise HTTPException(status_code=500, detail=f"Failed to fetch messages: {e}") from e
 
 
-@app.delete("/api/memory/conversations/{id}", dependencies=[Depends(check_auth_token)])
+@app.delete("/api/memory/conversations/{id}", dependencies=[Depends(require_session)])
 async def delete_conversation(id: str) -> dict[str, str]:
     """Delete a conversation."""
     ctx = get_web_context()
@@ -179,7 +207,7 @@ async def delete_conversation(id: str) -> dict[str, str]:
         raise HTTPException(status_code=500, detail=str(e)) from e
 
 
-@app.get("/api/memory/tasks", dependencies=[Depends(check_auth_token)])
+@app.get("/api/memory/tasks", dependencies=[Depends(require_session)])
 async def get_tasks() -> list[dict[str, Any]]:
     """List recent tasks."""
     ctx = get_web_context()
@@ -189,7 +217,7 @@ async def get_tasks() -> list[dict[str, Any]]:
         raise HTTPException(status_code=500, detail=f"Failed to fetch tasks: {e}") from e
 
 
-@app.post("/api/rag/build", dependencies=[Depends(check_auth_token)])
+@app.post("/api/rag/build", dependencies=[Depends(require_session)])
 async def build_rag_index() -> dict[str, str]:
     """Trigger clean RAG build."""
     ctx = get_web_context()
@@ -202,7 +230,7 @@ async def build_rag_index() -> dict[str, str]:
         raise HTTPException(status_code=500, detail=str(e)) from e
 
 
-@app.post("/api/rag/refresh", dependencies=[Depends(check_auth_token)])
+@app.post("/api/rag/refresh", dependencies=[Depends(require_session)])
 async def refresh_rag_index() -> dict[str, str]:
     """Incrementally synchronize RAG index."""
     ctx = get_web_context()
@@ -215,7 +243,7 @@ async def refresh_rag_index() -> dict[str, str]:
         raise HTTPException(status_code=500, detail=str(e)) from e
 
 
-@app.post("/api/rag/clear", dependencies=[Depends(check_auth_token)])
+@app.post("/api/rag/clear", dependencies=[Depends(require_session)])
 async def clear_rag_index() -> dict[str, str]:
     """Clear vector index."""
     ctx = get_web_context()
@@ -228,7 +256,7 @@ async def clear_rag_index() -> dict[str, str]:
         raise HTTPException(status_code=500, detail=str(e)) from e
 
 
-@app.get("/api/approvals/pending", dependencies=[Depends(check_auth_token)])
+@app.get("/api/approvals/pending", dependencies=[Depends(require_session)])
 async def list_pending_approvals() -> list[dict[str, Any]]:
     """Retrieve details on currently blocking approvals."""
     return [
@@ -242,7 +270,7 @@ async def list_pending_approvals() -> list[dict[str, Any]]:
     ]
 
 
-@app.post("/api/approvals/{proposal_id}/approve", dependencies=[Depends(check_auth_token)])
+@app.post("/api/approvals/{proposal_id}/approve", dependencies=[Depends(require_session)])
 async def approve_proposal(proposal_id: str) -> dict[str, str]:
     """Approve a blocking file change proposal."""
     if proposal_id not in pending_approvals:
@@ -254,7 +282,7 @@ async def approve_proposal(proposal_id: str) -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.post("/api/approvals/{proposal_id}/reject", dependencies=[Depends(check_auth_token)])
+@app.post("/api/approvals/{proposal_id}/reject", dependencies=[Depends(require_session)])
 async def reject_proposal(proposal_id: str) -> dict[str, str]:
     """Reject a blocking file change proposal."""
     if proposal_id not in pending_approvals:
@@ -273,9 +301,9 @@ async def reject_proposal(proposal_id: str) -> dict[str, str]:
 @app.websocket("/api/ws/agent")
 async def websocket_agent_endpoint(websocket: WebSocket) -> None:
     """Stateful WebSocket connection for streaming Ask, Plan, and Agent modes."""
-    await websocket.accept()
     if not await check_websocket_auth(websocket):
         return
+    await websocket.accept()
 
     active_connections.add(websocket)
     ctx = get_web_context()

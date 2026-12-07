@@ -106,7 +106,15 @@ def explain_command() -> None:
 def web_command(
     host: str = typer.Option("127.0.0.1", help="Host interface to bind to."),
     port: int = typer.Option(8000, help="Port to run the web server on."),
+    ssl_certfile: str | None = typer.Option(
+        None, help="TLS certificate; required for non-loopback hosts."
+    ),
+    ssl_keyfile: str | None = typer.Option(
+        None, help="TLS private key; required for non-loopback hosts."
+    ),
 ) -> None:
     """Launch the Web Interface dashboard for Nakama-kun."""
     from nakama_kun.web import run_web_server
-    run_web_server(host=host, port=port)
+    run_web_server(
+        host=host, port=port, ssl_certfile=ssl_certfile, ssl_keyfile=ssl_keyfile
+    )

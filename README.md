@@ -36,7 +36,7 @@
 *   ⚡ **Early-Stop Execution**: Evaluates goal satisfaction after every single tool call. If the target condition is met, it halts immediately, bypassing costly nodes to minimize API overhead.
 *   🔍 **Workspace Understanding**: Automatically scans repository structures, extracts code symbols (classes, functions, methods, imports) via AST parsing, models dependencies using directed graphs, and runs change impact analysis.
 *   🧠 **Long-Term Memory**: Semantically indexes goals, failures, resolutions, and preferences using SQLite and ChromaDB. It retrieves past experiences to drive planning, guide failure prevention, and enforce custom formatting/testing rules.
-*   🤖 **Multi-Agent Architecture**: A `SupervisorAgent` dynamically decomposes goals and dispatches specialized agents (Coder, Tester, Security, Retriever, Reviewer, Verifier) concurrently, with telemetry and fallback scheduling.
+*   🤖 **Multi-Agent Architecture**: A `SupervisorAgent` dynamically decomposes goals and dispatches specialized agents (Planner, Retriever, Coder, Tester, Security, Verifier, Reviewer), with telemetry and fallback scheduling.
 *   🔌 **MCP Integration**: Connects to any Model Context Protocol (MCP) server at startup, discovers tools automatically, handles name conflicts, and injects them seamlessly into the agent's tool registry.
 *   🎙️ **Voice Mode**: Hands-free voice interaction powered by Whisper (STT) and ElevenLabs (TTS), routing spoken commands to Ask, Plan, or Agent workflows.
 *   🌐 **Web Interface**: A FastAPI/Uvicorn-powered browser dashboard with session authentication — launch via `nakama_kun web`.

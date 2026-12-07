@@ -30,8 +30,8 @@ Nakama-kun has evolved from a simple terminal-based REPL to a comprehensive, mul
 While Phase 10 delivers a powerful local development assistant, the codebase has several bottlenecks and stubs that should be addressed before production deployment:
 
 ### A. SQLite Concurrent Write Limitations
-* **Description**: `nakama_memory.db` and `.rag/documents.db` use standard SQLite connections. When parallel agents or sub-processes trigger workspace reads, writes, or evaluations simultaneously, database locks can occur.
-* **Impact**: Risk of `sqlite3.OperationalError: database is locked` exceptions during highly parallel tasks.
+* **Description**: `nakama_memory.db` and `.rag/documents.db` use standard SQLite connections. If agents or sub-processes ever run at the same time (overlapping specialist execution is not verified), workspace reads, writes, or evaluations can contend for these databases, and database locks can occur.
+* **Impact**: Risk of `sqlite3.OperationalError: database is locked` exceptions when runs overlap.
 * **Mitigation Plan**: Introduce WAL (Write-Ahead Logging) mode and implement a serialized connection pool or task queue for database access.
 
 ### B. Voice Mode & Media Stubs

@@ -87,7 +87,7 @@ def stats_command() -> None:
         total_chunks = sum(d.chunk_count for d in docs)
         
         # Breakdown by type
-        type_counts = {}
+        type_counts: dict[str, int] = {}
         for d in docs:
             type_counts[d.type] = type_counts.get(d.type, 0) + 1
 

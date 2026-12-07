@@ -77,8 +77,8 @@ class ExperienceRetriever:
 
         # Load settings
         mem_settings = MemorySettings()
-        vector_db_path = mem_settings.memory_vector_db_path
-        if not Path(vector_db_path).is_absolute():
+        vector_db_path = Path(mem_settings.memory_vector_db_path)
+        if not vector_db_path.is_absolute():
             vector_db_path = self.workspace_root / vector_db_path
 
         # Setup collection structure using custom embedding provider
@@ -123,7 +123,7 @@ class ExperienceRetriever:
             logger.warning(f"Retriever: Failed to fetch successes for frequency: {e}")
             all_successes = []
 
-        goal_freqs = {}
+        goal_freqs: dict[str, int] = {}
         for s in all_successes:
             g = s.goal.lower().strip()
             goal_freqs[g] = goal_freqs.get(g, 0) + getattr(s, "success_frequency", 0) + 1
@@ -131,8 +131,8 @@ class ExperienceRetriever:
 
         scored_tasks = []
         ids = results["ids"][0]
-        distances = results.get("distances", [[]])[0]
-        metadatas = results.get("metadatas", [[]])[0]
+        distances = (results.get("distances") or [[]])[0]
+        metadatas = (results.get("metadatas") or [[]])[0]
 
         for i in range(len(ids)):
             meta = metadatas[i]
@@ -140,12 +140,12 @@ class ExperienceRetriever:
 
             try:
                 task = SuccessfulTask(
-                    goal=meta["goal"],
-                    plan_summary=meta["plan_summary"],
-                    files_changed=json.loads(meta["files_changed"]),
-                    tools_used=json.loads(meta["tools_used"]),
-                    outcome=meta["outcome"],
-                    timestamp=datetime.fromisoformat(meta["timestamp"]),
+                    goal=str(meta["goal"]),
+                    plan_summary=str(meta["plan_summary"]),
+                    files_changed=json.loads(str(meta["files_changed"])),
+                    tools_used=json.loads(str(meta["tools_used"])),
+                    outcome=str(meta["outcome"]),
+                    timestamp=datetime.fromisoformat(str(meta["timestamp"])),
                 )
             except Exception as e:
                 logger.warning(f"Retriever: Failed to rebuild task from metadata: {e}")
@@ -186,7 +186,7 @@ class ExperienceRetriever:
             logger.warning(f"Retriever: Failed to fetch failures for frequency: {e}")
             all_failures = []
 
-        goal_freqs = {}
+        goal_freqs: dict[str, int] = {}
         for f in all_failures:
             g = f.goal.lower().strip()
             goal_freqs[g] = goal_freqs.get(g, 0) + getattr(f, "failure_frequency", 0) + 1
@@ -194,8 +194,8 @@ class ExperienceRetriever:
 
         scored_failures = []
         ids = results["ids"][0]
-        distances = results.get("distances", [[]])[0]
-        metadatas = results.get("metadatas", [[]])[0]
+        distances = (results.get("distances") or [[]])[0]
+        metadatas = (results.get("metadatas") or [[]])[0]
 
         for i in range(len(ids)):
             meta = metadatas[i]
@@ -203,12 +203,12 @@ class ExperienceRetriever:
 
             try:
                 failure = FailureRecord(
-                    goal=meta["goal"],
-                    attempted_actions=json.loads(meta["attempted_actions"]),
-                    failure_type=meta["failure_type"],
-                    failure_message=meta["failure_message"],
-                    resolution=meta["resolution"],
-                    timestamp=datetime.fromisoformat(meta["timestamp"]),
+                    goal=str(meta["goal"]),
+                    attempted_actions=json.loads(str(meta["attempted_actions"])),
+                    failure_type=str(meta["failure_type"]),
+                    failure_message=str(meta["failure_message"]),
+                    resolution=str(meta["resolution"]),
+                    timestamp=datetime.fromisoformat(str(meta["timestamp"])),
                 )
             except Exception as e:
                 logger.warning(f"Retriever: Failed to rebuild failure from metadata: {e}")
@@ -250,14 +250,14 @@ class ExperienceRetriever:
         failures = self.search_failures(goal, limit=3)
 
         # 3. Fetch similar resolutions semantically matching the goal
-        resolutions = []
+        resolutions: list[str] = []
         if self.collection_resolutions.count() > 0:
             n_res = min(3, self.collection_resolutions.count())
             res_results = self.collection_resolutions.query(query_texts=[goal], n_results=n_res)
             if res_results and "metadatas" in res_results and res_results["metadatas"] and res_results["metadatas"][0]:
                 for meta in res_results["metadatas"][0]:
                     if "resolution" in meta:
-                        resolutions.append(meta["resolution"])
+                        resolutions.append(str(meta["resolution"]))
 
         # Also pull resolutions from matched failures if not already added
         for f in failures:

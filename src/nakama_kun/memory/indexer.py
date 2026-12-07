@@ -24,8 +24,8 @@ class MemoryIndexer:
         self.workspace_root = Path(workspace_root) if workspace_root else Path.cwd()
 
         mem_settings = MemorySettings()
-        vector_db_path = mem_settings.memory_vector_db_path
-        if not Path(vector_db_path).is_absolute():
+        vector_db_path = Path(mem_settings.memory_vector_db_path)
+        if not vector_db_path.is_absolute():
             vector_db_path = self.workspace_root / vector_db_path
 
         rag_settings = RAGSettings()

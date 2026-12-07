@@ -214,7 +214,8 @@ class MemoryManager:
         try:
             with open(snapshot_path, encoding="utf-8") as f:
                 data = json.load(f)
-                return data.get("dependencies", [])
+                dependencies: list[str] = data.get("dependencies", [])
+                return dependencies
         except Exception as e:
             logger.warning(f"MemoryManager: Failed to read workspace snapshot: {e}")
             return []

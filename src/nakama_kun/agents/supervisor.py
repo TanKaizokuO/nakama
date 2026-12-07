@@ -13,6 +13,7 @@ from nakama_kun.agents.models import (
 )
 from nakama_kun.agents.registry import AgentCapabilityRegistry
 from nakama_kun.ai.models.message import Message
+from nakama_kun.orchestration.goal_satisfaction import is_retrieval_task
 
 
 class SupervisorAgent(BaseAgent):
@@ -304,7 +305,7 @@ Please provide your rationale, task delegations updates, and specify the next ag
         if not active_agent:
             next_agents = ["RetrieverAgent"]
         elif active_agent == "RetrieverAgent":
-            if task_type == "RETRIEVAL":
+            if is_retrieval_task(task_type):
                 next_agents = ["ReviewerAgent"]
             else:
                 next_agents = ["CoderAgent"]

@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
-import shutil
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -13,10 +11,10 @@ from nakama_kun.agents.planner import PlannerAgent
 from nakama_kun.ai.models.response import AIResponse
 from nakama_kun.ai.services.chat_service import ChatService
 from nakama_kun.rag.retriever import (
-    Retriever,
+    RepositoryKnowledgeService,
     RetrievalResult,
     RetrievalStrategy,
-    RepositoryKnowledgeService,
+    Retriever,
     format_planner_knowledge_context,
 )
 from nakama_kun.rag.vector_store import DocumentChunk, VectorStore
@@ -138,7 +136,7 @@ async def test_planner_agent_receives_retrieval_context(
     # Patch get_retriever to return our mock retriever
     with patch("nakama_kun.agents.planner.get_retriever", return_value=mock_retriever):
         agent = PlannerAgent(mock_chat_service)
-        res = await agent.run(state)
+        await agent.run(state)
 
     # Verify LLM call system prompt contains the Relevant Repository Knowledge block
     assert mock_chat_service.provider.generate.called

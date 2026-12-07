@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import json
 from typing import Any
+
 from loguru import logger
 
 from nakama_kun.agents.base import BaseAgent
@@ -88,23 +88,28 @@ class TestAgent(BaseAgent):
                 arguments = tc.function.get("arguments", {})
 
                 logger.info(f"[TestAgent] Dispatching tool {name} with args: {arguments}")
+                write_snapshot: Any = None
                 try:
                     tool_res = await self.tool_router.dispatch(name, arguments)
                     success = tool_res.success
                     content = tool_res.to_content()
                     error = tool_res.error
+                    write_snapshot = tool_res.metadata.get("write_snapshot")
                 except Exception as exc:
                     success = False
                     content = f"ERROR: Tool execution failed with exception: {exc}"
                     error = str(exc)
 
-                new_tool_results.append({
+                tool_record: dict[str, Any] = {
                     "tool": name,
                     "arguments": arguments,
                     "success": success,
                     "content": content,
                     "error": error,
-                })
+                }
+                if write_snapshot:
+                    tool_record["write_snapshot"] = write_snapshot
+                new_tool_results.append(tool_record)
 
                 new_messages.append(
                     Message(

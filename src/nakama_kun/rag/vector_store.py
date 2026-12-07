@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from abc import ABC, abstractmethod
 import contextvars
+from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -142,7 +143,9 @@ class ChromaVectorStore(VectorStore):
         embedding_start = time.time()
         
         if self.embedding_provider is not None:
-            query_embeddings = self.embedding_provider.embed_documents([query])
+            query_embeddings: list[Sequence[float]] = [
+                list(e) for e in self.embedding_provider.embed_documents([query])
+            ]
             embedding_latency_ms = (time.time() - embedding_start) * 1000.0
             
             search_start = time.time()
@@ -174,8 +177,8 @@ class ChromaVectorStore(VectorStore):
             for i in range(len(ids)):
                 doc_content = documents[i] if i < len(documents) else ""
                 doc_meta = metadatas[i] if i < len(metadatas) else {}
-                source_type = doc_meta.get("source_type", "file")
-                source_path = doc_meta.get("source_path", doc_meta.get("path", ""))
+                source_type = str(doc_meta.get("source_type", "file"))
+                source_path = str(doc_meta.get("source_path", doc_meta.get("path", "")))
                 chunks.append(
                     DocumentChunk(
                         id=ids[i],

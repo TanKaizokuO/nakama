@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -8,11 +9,8 @@ import pytest
 
 from nakama_kun.agents.base import BaseAgent
 from nakama_kun.agents.planner import PlannerAgent
-from nakama_kun.agents.coder import CoderAgent
-from nakama_kun.agents.verifier import VerifierAgent
 from nakama_kun.agents.reviewer import ReviewerAgent
-from nakama_kun.ai.models.message import Message, ToolCall
-from nakama_kun.ai.models.plan import Plan
+from nakama_kun.agents.verifier import VerifierAgent
 from nakama_kun.ai.models.response import AIResponse
 from nakama_kun.ai.services.chat_service import ChatService
 from nakama_kun.orchestration.workflow import build_agent_graph
@@ -68,6 +66,7 @@ async def test_base_agent_routing_and_metrics_tracking(mock_chat_service: MagicM
 
 
 @pytest.mark.anyio
+@pytest.mark.usefixtures("isolated_planner_io")
 async def test_planner_agent_plan_creation(mock_chat_service: MagicMock) -> None:
     agent = PlannerAgent(mock_chat_service)
     
@@ -102,7 +101,7 @@ async def test_planner_agent_plan_creation(mock_chat_service: MagicMock) -> None
 
 
 @pytest.mark.anyio
-async def test_verifier_agent_execution() -> None:
+async def test_verifier_agent_execution(tmp_path: Path) -> None:
     with patch("nakama_kun.agents.verifier.VerificationLayer") as mock_layer_cls, \
          patch("nakama_kun.agents.verifier.build_evidence_store") as mock_build_store:
         
@@ -117,7 +116,7 @@ async def test_verifier_agent_execution() -> None:
 
         mock_build_store.return_value = "evidence_store_obj"
 
-        agent = VerifierAgent(workspace_root="/tmp", chat_service=MagicMock())
+        agent = VerifierAgent(workspace_root=str(tmp_path), chat_service=MagicMock())
         state = {
             "required_artifacts": ["test.py"],
             "created_artifacts": ["test.py"],
@@ -154,13 +153,14 @@ async def test_reviewer_agent_decision(mock_chat_service: MagicMock) -> None:
     }
 
     res = await agent.run(state)
-    assert res["status"] == "done"
-    assert res["reviewer_feedback"] is None
+    # Model approval without disk evidence is overridden by the evidence gate.
+    assert res["status"] == "planning"
+    assert "EVIDENCE GATE" in res["reviewer_feedback"]
     assert len(agent.review_history) == 1
 
 
 @pytest.mark.anyio
-async def test_graph_wiring_and_handoffs(mock_chat_service: MagicMock) -> None:
+async def test_graph_wiring_and_handoffs(mock_chat_service: MagicMock, tmp_path: Path) -> None:
     # Build components for compilation
     planner_service = MagicMock()
     registry = MagicMock(spec=ToolRegistry)
@@ -177,7 +177,7 @@ async def test_graph_wiring_and_handoffs(mock_chat_service: MagicMock) -> None:
         planner_service=planner_service,
         tool_registry=registry,
         tool_router=router,
-        workspace_root="/tmp",
+        workspace_root=str(tmp_path),
     ).compile()
 
     # Stub generated mock calls for Planner and Coder agent
@@ -256,5 +256,6 @@ async def test_graph_wiring_and_handoffs(mock_chat_service: MagicMock) -> None:
         }
 
         res = await graph.ainvoke(initial_state)
-        assert res["status"] == "done"
+        # No file changed on disk, so the evidence gate ends the run as incomplete.
+        assert res["status"] == "incomplete"
         assert res["active_agent"] == "SupervisorAgent"

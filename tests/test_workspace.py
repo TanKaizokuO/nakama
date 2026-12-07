@@ -161,6 +161,9 @@ def test_find_env_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     sub_dir = tmp_path / "tests" / "sub"
     sub_dir.mkdir(parents=True)
 
+    # Discovery is under test here, so drop the conftest NAKAMA_ENV_FILE pin.
+    monkeypatch.delenv("NAKAMA_ENV_FILE", raising=False)
+
     # Monkeypatch CWD to the sub-folder
     monkeypatch.chdir(sub_dir)
 

@@ -1,13 +1,17 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
+
 from loguru import logger
 
 from nakama_kun.agents.base import BaseAgent
 from nakama_kun.agents.prompts import VERIFIER_AGENT_PROMPT
 from nakama_kun.ai.models.message import Message
-from nakama_kun.orchestration.verification import VerificationLayer
 from nakama_kun.orchestration.evidence import build_evidence_store
+from nakama_kun.orchestration.verification import VerificationLayer
+
+if TYPE_CHECKING:
+    from nakama_kun.orchestration.state import AgentState
 
 
 def _paths_match(expected: str, actual: str) -> bool:
@@ -49,14 +53,17 @@ class VerifierAgent(BaseAgent):
     @property
     def validation_history(self) -> list[Any]:
         """Returns the history of validations performed by the verifier."""
-        return self.memory.get("validation_history", [])
+        history: list[Any] = self.memory.get("validation_history", [])
+        return history
 
     async def execute(self, state: dict[str, Any]) -> dict[str, Any]:
         logger.info("[VerifierAgent] Running workspace verification and testing...")
         
-        # 1. Run Verification Layer and build evidence store
-        report = self.layer.run(state)
-        evidence_store = build_evidence_store(state, report, self.workspace_root)
+        # 1. Run Verification Layer and build evidence store.
+        # The graph passes this agent its AgentState (see verifier_agent_node in nodes.py).
+        agent_state = cast("AgentState", state)
+        report = self.layer.run(agent_state)
+        evidence_store = build_evidence_store(agent_state, report, self.workspace_root)
         
         # 2. Extract verified artifacts
         verified_artifacts = [

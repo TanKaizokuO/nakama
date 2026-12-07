@@ -1,0 +1,2 @@
+TIMEOUT_SECONDS = 90
+DEBUG = False

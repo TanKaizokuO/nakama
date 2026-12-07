@@ -1,12 +1,16 @@
 from __future__ import annotations
 
-import pytest
 from unittest.mock import AsyncMock, MagicMock
 
-from nakama_kun.ai.models.message import Message
+import pytest
+
+from nakama_kun.agents.reviewer import (
+    CODE_REVIEW_PROMPT,
+    RETRIEVAL_REVIEW_PROMPT,
+    ReviewerAgent,
+)
 from nakama_kun.ai.models.response import AIResponse, TokenUsage
 from nakama_kun.orchestration.task_classifier import TASK_TYPE_RETRIEVAL
-from nakama_kun.agents.reviewer import ReviewerAgent, CODE_REVIEW_PROMPT, RETRIEVAL_REVIEW_PROMPT
 
 
 def _make_ai_response(content: str) -> AIResponse:
@@ -162,4 +166,25 @@ async def test_reviewer_refactor_code_modification() -> None:
     assert mock_provider.generate.called
     call_args = mock_provider.generate.call_args[0][0]
     assert call_args[0].content == CODE_REVIEW_PROMPT
+    # The approval is overridden: no file change was observed on disk.
+    assert res["status"] == "planning"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("task_type", ["retrieval", "RETRIEVAL", "Retrieval"])
+async def test_reviewer_matches_retrieval_task_type_case_insensitively(task_type: str) -> None:
+    # The classifier emits lowercase "retrieval"; a plain string must still select retrieval review.
+    mock_provider = MagicMock()
+    mock_provider.generate = AsyncMock(
+        return_value=_make_ai_response('{"approved": true, "feedback": null, "route_to": null, "bugs": [], "risks": []}')
+    )
+    chat_service = MagicMock()
+    chat_service.provider = mock_provider
+
+    res = await ReviewerAgent(chat_service).run(
+        {"goal": "List files", "task_type": task_type, "goal_satisfied": True,
+         "verification_report": None, "agent_history": []}
+    )
+
+    assert mock_provider.generate.call_args[0][0][0].content == RETRIEVAL_REVIEW_PROMPT
     assert res["status"] == "done"

@@ -31,14 +31,14 @@
 ## 🌟 Key Features & Differentiators
 
 *   🛡️ **Verification-Driven Execution**: Every single file modification, file creation, or command output is cross-checked against the workspace. It parses test logs (e.g. `pytest`) to verify functionality before proceeding.
-*   🧠 **In-Memory Retry System**: Remembers tool failures, validation errors, and syntax issues in the current execution loop, automatically feeding this context back to the planning and executor stages to avoid repetitive mistakes.
+*   🧠 **In-Memory Retry System**: Remembers tool failures, validation errors, and syntax issues in the current execution loop, feeding typed failure and validation context to the planner. An identical failed call is blocked until one of its relevant workspace files changes, so a real fix can rerun the original validation command.
 *   🔒 **Retrieval Safety Guard**: Intelligently locks workspace mutations when executing pure search or retrieval tasks, ensuring zero unintended file modifications or environment writes.
 *   🔍 **Immutable Evidence Store**: Collects read segments, written contents, command outputs, and directory trees, ensuring the final output is grounded strictly in evidence to eradicate hallucinations.
-*   ⚡ **Early-Stop Execution**: Evaluates goal satisfaction after every single tool call. If the target condition is met, it halts immediately, bypassing costly nodes to minimize API overhead.
+*   ⚡ **Early-Stop Execution**: For retrieval tasks that name concrete targets (files, directories, program versions), stops once successful tool evidence covers every requested target, then takes a deterministic edge to the final report. Wrong, partial or empty evidence never ends a task as success, and modifying tasks never early-stop.
 *   🔍 **Workspace Understanding**: Automatically scans repository structures, extracts code symbols (classes, functions, methods, imports) via AST parsing, models dependencies using directed graphs, and runs change impact analysis.
 *   🧠 **Long-Term Memory**: Semantically indexes goals, failures, resolutions, and preferences using SQLite and ChromaDB. It retrieves past experiences to drive planning, guide failure prevention, and enforce custom formatting/testing rules.
-*   🤖 **Multi-Agent Architecture**: A `SupervisorAgent` dynamically decomposes goals and dispatches specialized agents (Coder, Tester, Security, Retriever, Reviewer, Verifier) concurrently, with telemetry and fallback scheduling.
-*   🔌 **MCP Integration**: Connects to any Model Context Protocol (MCP) server at startup, discovers tools automatically, handles name conflicts, and injects them seamlessly into the agent's tool registry.
+*   🤖 **Multi-Agent Architecture**: A `SupervisorAgent` dynamically decomposes goals and dispatches specialized agents (Planner, Retriever, Coder, Tester, Security, Verifier, Reviewer), with telemetry and fallback scheduling.
+*   🔌 **MCP Integration**: Connects to configured stdio Model Context Protocol (MCP) servers at startup, discovers their tools, renames name conflicts, and injects them into the agent's tool registry. Other transports (HTTP/SSE) are not supported.
 *   🎙️ **Voice Mode**: Hands-free voice interaction powered by Whisper (STT) and ElevenLabs (TTS), routing spoken commands to Ask, Plan, or Agent workflows.
 *   🌐 **Web Interface**: A FastAPI/Uvicorn-powered browser dashboard with session authentication — launch via `nakama_kun web`.
 *   📚 **RAG Subsystem**: Full document indexing, vector store management, embedding search, and context retrieval for grounded responses.
@@ -161,6 +161,8 @@ Open `.env` and fill in your keys:
 ```ini
 OPENROUTER_API_KEY="your-openrouter-key"
 TELEGRAM_BOT_TOKEN="your-telegram-bot-token"    # Optional, for Telegram Bot mode
+TELEGRAM_ALLOWED_CHAT_IDS="1001"                 # Telegram: allowed chats (empty denies all)
+TELEGRAM_ALLOWED_USER_IDS="1001"                 # Telegram: allowed senders (empty denies all)
 DATABASE_URL="sqlite:///nakama_memory.db"
 ELEVENLABS_API_KEY="your-elevenlabs-key"         # Optional, for Voice Mode TTS
 OPENAI_API_KEY="your-openai-key"                 # Optional, for Whisper STT
@@ -197,7 +199,9 @@ The full autonomous agent execution graph. You define a goal, and Nakama-kun pla
 Hands-free voice interaction. Speak your goal; Nakama-kun transcribes it (Whisper STT), routes it to Ask/Plan/Agent, and speaks the result back (ElevenLabs TTS).
 
 #### 🌐 Web Interface
-A browser-based FastAPI dashboard with token-based session authentication. Auto-opens in your browser on startup.
+A browser-based FastAPI dashboard. It auto-opens a clean URL (no credential in it) and the terminal prints a one-time sign-in code. Paste the code when the page asks. The server exchanges it once, within 15 minutes, for an `HttpOnly`, `SameSite=Strict` session cookie, adding `Secure` over TLS. The session lasts 12 hours and ends when the server restarts. Nothing is kept in `localStorage`.
+
+Only the bound origin can use the API and the WebSocket. The `Host` header must match the bind (`127.0.0.1:<port>`, `localhost:<port>`, or `[::1]:<port>`). State-changing requests and the WebSocket handshake must also send an exact same-origin `Origin`. CORS is disabled. Non-loopback binds are refused unless you pass `--ssl-certfile` and `--ssl-keyfile`. Old `?token=` bookmarks no longer authenticate.
 
 ### Management Commands
 
@@ -289,12 +293,12 @@ The `SupervisorAgent` continuously tracks:
 
 ## 🔌 Model Context Protocol (MCP) Support
 
-Nakama-kun connects to external MCP servers at startup, automatically discovering and registering their tools into the agent's tool registry.
+Nakama-kun connects to the **configured stdio MCP servers** (a command it launches as a subprocess) at startup, discovering and registering their tools into the agent's tool registry. HTTP/SSE servers are not supported. The lifecycle is exercised end to end against a real subprocess in `tests/test_mcp_stdio.py`; see [docs/MCP.md](docs/MCP.md).
 
 ### How It Works
-1. MCP server configs are loaded from `~/.config/nakama_kun/mcp_servers.json` (or workspace-level config).
+1. MCP server configs (`command`, `args`, `env`) are loaded from `mcp_config.json` or `mcp.yaml` in the workspace, or from `MCP_SERVERS_JSON`.
 2. `MCPManager` connects to each server asynchronously; failures are logged but don't halt startup.
-3. Tools are discovered, name-conflict-resolved (prefixed with `mcp_<server>_`), and injected into the `ToolRegistry`.
+3. Tools are discovered; a tool whose name collides with a built-in or an earlier server's tool is renamed `mcp_<server>_<tool>`; the result is injected into the `ToolRegistry`.
 4. Any agent can call MCP tools exactly like built-in tools — with optional per-call approval gating.
 
 ### MCP Commands
@@ -398,6 +402,7 @@ During the Planning phase, the retrieved `ExperienceBundle` is formatted and inj
 - **Reusing Successes**: Recommends file paths and tools that successfully solved similar goals.
 - **Proactive Failure Prevention**: Translates historical errors (e.g., `ModuleNotFoundError`) into specific instructions (e.g., *"Verify import paths and PYTHONPATH configuration"*).
 - **Enforcing Preferences**: Applies learned user choices (e.g. typing styles, formatter options, testing framework tools) with confidence tracking.
+- **Verified outcomes only**: one success record is written per run, from the evidence snapshot, and only when the run finished `done` with observed file changes. Records are partitioned by workspace, and SQLite and the vector store share one retention policy (`MEMORY_RETENTION_DAYS`, `MEMORY_MAX_RECORDS`). `python -m nakama_kun.memory.recall_eval` reports cross-session top-k recall as `hits/total` on a synthetic set. Details: [docs/MEMORY.md](docs/MEMORY.md).
 - **Feedback Loop**: When a task concludes, the `MemoryFeedbackService` updates database statistics, increments success/failure frequencies of similar tasks, and adjusts user preference confidence scores (capped at `1.0`).
 
 ---
@@ -411,9 +416,11 @@ When Nakama-kun identifies a task as a **Retrieval Task**, the router locks muta
 *   *Attempting to modify the workspace triggers an immediate safety violation.*
 
 ### 2. Early-Stop Execution
-Instead of exploring endlessly after the goal is already met:
-- After every tool execution, the node invokes the `GoalSatisfactionDetector`.
-- If satisfied, the execution loop is instantly terminated, bypassing reviewer and verification latency, jumping straight to the grounded final report.
+Applies only to supported retrieval goals with verified evidence (`orchestration/goal_satisfaction.py`):
+- The goal is parsed into structured targets: files to read, directories to list, programs whose version is asked. A goal with no concrete or an ambiguous target ("the current directory", "which modules ...") is never short-circuited; normal routing decides.
+- A target is proven only by successful, non-empty tool output of the matching kind for that exact path (or a path ending in it). A different file, a vector-store hit, a retriever package or the bare `goal_satisfied` flag is not proof.
+- The Coder loop stops once every target is proven, and the Supervisor's routing takes the final-response edge without another specialist round. The final report marks unproven targets as incomplete.
+- Modifying tasks never early-stop, so the verification gate always runs. Set `NAKAMA_EARLY_STOP=0` to switch early stop off (target validation stays on).
 
 ### 3. Reviewer Modes
 - **CODE_REVIEW**: Runs when files are modified. Reviews implementation sanity, styling issues, and test execution reports.
@@ -421,6 +428,23 @@ Instead of exploring endlessly after the goal is already met:
 
 ### 4. MCP Approval Gating
 MCP tool calls can be configured to require explicit user approval before execution, preventing unintended side effects from external tool calls.
+
+### 5. Task Budgets
+Each task gets one budget shared by every node, specialist and retry ([`orchestration/budget.py`](src/nakama_kun/orchestration/budget.py)). It is checked before every model call and every tool dispatch, so an exhausted budget never dispatches the next call.
+
+| Limit | Default | Environment override |
+|---|---|---|
+| Wall clock | 1800 s | `NAKAMA_TASK_MAX_SECONDS` |
+| Tokens | 2,000,000 | `NAKAMA_TASK_MAX_TOKENS` |
+| Tool calls | 200 | `NAKAMA_TASK_MAX_TOOL_CALLS` |
+
+Each model call reserves a prompt estimate plus an output cap (at most 8192 tokens, never more than what is left) and the OpenRouter request is sent with that `max_tokens`. When the provider reports no usage (streams, or the all-zero default), the whole reservation is charged and the run's usage is marked estimated. It is never counted as zero.
+
+A run ends with a distinct status:
+- `budget_exhausted:time`, `budget_exhausted:tokens` or `budget_exhausted:tools`: a preflight check refused new work.
+- `stalled`: a model, tool or MCP call that was dispatched did not answer before the deadline and was cancelled.
+
+Either way the final report says the task is not complete and lists the usage. The wall-clock limit is not a security sandbox.
 
 ---
 
@@ -452,12 +476,18 @@ We use **Pytest** for checking graph routing, guardrails, and agent behaviors.
 
 ### Run Tests
 ```bash
-# Execute unit and integration tests (excluding calculator templates)
-uv run python -m pytest --ignore=tests/Test1 --ignore=tests/Test2
+# Install locked dev dependencies and run the project suite
+uv sync --locked --group dev
+uv run pytest
 
 # Run specific safety guardrail regression tests
 uv run python -m pytest tests/test_retrieval_safety.py tests/test_early_stop.py
 ```
+
+Run `uv run pytest --durations=20 --cov=src/nakama_kun` for durations and
+statement coverage (measured baseline 69.6%; `fail_under = 69` in `pyproject.toml`, one point lower). Tests time out after 60 seconds. Keep tests below 10 seconds
+unless the behavior requires it; mark exceptions with `@pytest.mark.slow(reason="…")`.
+Calculator demos live in `examples/` and can be tested individually as shown in their READMEs.
 
 ### Code Quality Tools
 Before opening pull requests, please run formatters and checkers:
@@ -468,6 +498,12 @@ uv run ruff check src/
 # Static typing validation
 uv run mypy src/
 ```
+
+### Repository Hygiene
+Do not commit runtime output: telemetry (`*.jsonl`), vector stores (`.rag/`, `.nakama_rag/`),
+SQLite databases, logs, caches, or generated reports. Files over 1 MiB are rejected too.
+`scripts/check_repo_artifacts.py` runs in CI and reads only tracked-file metadata. The pinned
+benchmark baseline in `bench/results/08cb770/` is the only allowed exception.
 
 ---
 

@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import time
-from abc import ABC, abstractmethod
+from abc import ABC
 from typing import Any
 
 from nakama_kun.ai.services.chat_service import ChatService
 
 
-class BaseAgent(ABC):
+class BaseAgent(ABC):  # noqa: B024 - abstract by convention; subclasses override plan/execute/review
     """Abstract base class for specialized agents in Nakama-kun."""
 
     def __init__(
@@ -70,15 +70,9 @@ class BaseAgent(ABC):
         start_time = time.time()
         
         # 1. Execute agent logic based on role
-        if self.role == "planner":
+        if self.role == "planner" or self.role == "supervisor":
             updates = await self.plan(state)
-        elif self.role == "supervisor":
-            updates = await self.plan(state)
-        elif self.role == "retriever":
-            updates = await self.execute(state)
-        elif self.role == "coder":
-            updates = await self.execute(state)
-        elif self.role in ("verifier", "tester", "security"):
+        elif self.role == "retriever" or self.role == "coder" or self.role in ("verifier", "tester", "security"):
             updates = await self.execute(state)
         elif self.role == "reviewer":
             updates = await self.review(state)

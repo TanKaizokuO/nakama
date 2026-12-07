@@ -7,16 +7,21 @@ from loguru import logger
 
 from nakama_kun.ai.services.chat_service import ChatService
 from nakama_kun.ai.services.planner_service import PlannerService
+from nakama_kun.orchestration.goal_satisfaction import (
+    early_stop_enabled,
+    is_retrieval_task,
+    retrieval_goal_proven,
+)
 from nakama_kun.orchestration.nodes import (
     make_coder_agent_node,
     make_final_response_node,
     make_planner_agent_node,
-    make_reviewer_agent_node,
-    make_verifier_agent_node,
     make_retriever_agent_node,
-    make_test_agent_node,
+    make_reviewer_agent_node,
     make_security_agent_node,
     make_supervisor_agent_node,
+    make_test_agent_node,
+    make_verifier_agent_node,
 )
 from nakama_kun.orchestration.state import AgentState
 from nakama_kun.tools import ToolRegistry, ToolRouter
@@ -32,17 +37,30 @@ def route_from_supervisor(state: AgentState) -> str | list[str]:
         logger.warning("[LangGraph] Supervisor marked task as failed. Routing to final response.")
         return "final_response"
 
+    # Proven-retrieval edge: once observed evidence covers every requested
+    # target, finish without another specialist round. Recomputed from the
+    # evidence, never from the bare ``goal_satisfied`` flag; only retrieval
+    # tasks qualify, so a modifying task can never early-stop past its gates.
+    if early_stop_enabled() and is_retrieval_task(state.get("task_type")):
+        proof = retrieval_goal_proven(state)
+        if proof.goal_satisfied:
+            logger.info(f"[LangGraph] Retrieval targets proven ({proof.explanation}). Routing to final response.")
+            return "final_response"
+
     # Limit retries to 3 attempts to prevent infinite agent loops
     retry_count = state.get("retry_count", 0)
     if retry_count >= 3:
         logger.warning("[LangGraph] Retry limit reached in route_from_supervisor. Forcing final_response.")
         return "final_response"
 
-    # Check for reviewer rejection cycle:
+    # Check for reviewer rejection cycle. Count over the whole history: the
+    # evidence gate can reject repeatedly while parallel spokes push older
+    # entries out of any fixed window, and the run must still end (as
+    # incomplete) at the final response node rather than at the recursion limit.
     history = state.get("agent_history") or []
     recent_reviewer_rejections = sum(
-        1 for h in history[-6:]
-        if h.get("agent") == "ReviewerAgent" 
+        1 for h in history
+        if h.get("agent") == "ReviewerAgent"
         and h.get("handoff", {}).get("approved") is False
     )
     if recent_reviewer_rejections >= 2:
@@ -50,7 +68,7 @@ def route_from_supervisor(state: AgentState) -> str | list[str]:
         return "final_response"
 
     # Get the latest supervisor scheduling decisions
-    next_agents = []
+    next_agents: list[str] = []
     for h in reversed(history):
         if h.get("agent") == "SupervisorAgent":
             handoff = h.get("handoff") or {}
@@ -96,23 +114,8 @@ def route_from_supervisor(state: AgentState) -> str | list[str]:
 
 def route_after_review(state: AgentState) -> str:
     """Determine the next node to route to based on QA review feedback and retries."""
-    from nakama_kun.orchestration.goal_satisfaction import check_goal_satisfaction
-    
-    goal = state.get("goal")
-    task_type = state.get("task_type") or "MODIFICATION"
-    tool_results = state.get("tool_results", [])
-    evidence_store = state.get("evidence_store")
-    agent_history = state.get("agent_history", [])
-    
-    gsr = check_goal_satisfaction(
-        task=goal,
-        task_type=task_type,
-        tool_outputs=tool_results,
-        evidence_store=evidence_store,
-        execution_history=agent_history,
-    )
-    
-    if gsr.goal_satisfied or state.get("goal_satisfied", False):
+    # Only proven targets bypass the rejection loop; the bare flag does not.
+    if early_stop_enabled() and retrieval_goal_proven(state).goal_satisfied:
         logger.info("[LangGraph] Goal satisfied. Bypassing QA rejection / retry routing to final response.")
         return "final_response"
 
@@ -162,9 +165,10 @@ def route_after_coder(state: AgentState) -> str:
 
 def wrap_node_with_telemetry(node_name: str, node_func: Any) -> Any:
     from langchain_core.runnables import RunnableConfig
+
     from nakama_kun.utils.telemetry import TelemetryCollector
 
-    async def wrapper(state: Any, config: RunnableConfig = None) -> Any:
+    async def wrapper(state: Any, config: RunnableConfig | None = None) -> Any:
         TelemetryCollector.get_instance().mark_node_running(node_name)
         
         # Log ingress indicators
@@ -191,9 +195,9 @@ def wrap_node_with_telemetry(node_name: str, node_func: Any) -> Any:
     return wrapper
 
 
-class ConfiguredStateGraph(StateGraph):
+class ConfiguredStateGraph(StateGraph[AgentState]):
     """Subclass of StateGraph that automatically sets a default recursion limit of 20 when compiled."""
-    def compile(self, *args, **kwargs) -> Any:
+    def compile(self, *args: Any, **kwargs: Any) -> Any:
         compiled = super().compile(*args, **kwargs)
         if not hasattr(compiled, "config") or compiled.config is None:
             compiled.config = {}
@@ -212,7 +216,7 @@ def build_agent_graph(
     workflow = ConfiguredStateGraph(AgentState)
 
     # 1. Create nodes
-    planner_agent_node: Any = make_planner_agent_node(chat_service, tool_registry)
+    planner_agent_node: Any = make_planner_agent_node(chat_service, tool_registry, workspace_root)
     retriever_agent_node: Any = make_retriever_agent_node(chat_service, workspace_root)
     coder_agent_node: Any = make_coder_agent_node(chat_service, tool_registry, tool_router)
     test_agent_node: Any = make_test_agent_node(chat_service, tool_registry, tool_router)
@@ -220,7 +224,7 @@ def build_agent_graph(
     verifier_agent_node: Any = make_verifier_agent_node(workspace_root, chat_service)
     reviewer_agent_node: Any = make_reviewer_agent_node(chat_service, workspace_root)
     supervisor_agent_node: Any = make_supervisor_agent_node(chat_service)
-    final_response_node: Any = make_final_response_node(chat_service)
+    final_response_node: Any = make_final_response_node(chat_service, workspace_root)
 
     # 2. Add nodes to graph (wrapped with telemetry)
     workflow.add_node("planner_agent_node", wrap_node_with_telemetry("planner_agent_node", planner_agent_node))

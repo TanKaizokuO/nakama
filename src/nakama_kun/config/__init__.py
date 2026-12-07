@@ -35,6 +35,11 @@ def find_env_file() -> str:
     import os
     from pathlib import Path
 
+    # NAKAMA_ENV_FILE pins the .env path; a missing path disables loading. Unset keeps discovery.
+    explicit = os.environ.get("NAKAMA_ENV_FILE")
+    if explicit:
+        return explicit
+
     # 1. Search upwards from Current Working Directory
     cwd = Path(os.getcwd()).resolve()
     for parent in [cwd] + list(cwd.parents):
@@ -67,7 +72,7 @@ def load_env_vars() -> None:
     except ImportError:
         # Fallback manual parser in case python-dotenv is not installed
         try:
-            with open(env_file, "r", encoding="utf-8") as f:
+            with open(env_file, encoding="utf-8") as f:
                 for line in f:
                     line = line.strip()
                     if not line or line.startswith("#"):

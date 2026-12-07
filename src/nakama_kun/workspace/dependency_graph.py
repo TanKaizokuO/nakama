@@ -1,12 +1,9 @@
 from __future__ import annotations
 
 import ast
-import json
 from pathlib import Path
-from typing import Any
 
 import networkx as nx
-from networkx.readwrite import json_graph
 
 from nakama_kun.workspace.models import ProjectSnapshot, Symbol
 
@@ -82,9 +79,8 @@ class RelationVisitor(ast.NodeVisitor):
                     if c.startswith(f"{self.file_path}::"):
                         target_node = c
                         break
-            if target_node:
-                if current_scope != target_node:
-                    self.relations.append((current_scope, target_node, "function_calls"))
+            if target_node and current_scope != target_node:
+                self.relations.append((current_scope, target_node, "function_calls"))
 
         elif isinstance(node.func, ast.Attribute):
             method_name = node.func.attr
@@ -178,7 +174,7 @@ class DependencyGraphBuilder:
                                 break
 
             # Add import edges
-            for imp_name, target in file_imports.items():
+            for _imp_name, target in file_imports.items():
                 if self.graph.has_node(f) and self.graph.has_node(target):
                     self.graph.add_edge(f, target, type="imports")
 

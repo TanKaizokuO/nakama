@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from nakama_kun.tools.interfaces import BaseTool, ToolResult
-from nakama_kun.tools.safety import assert_within_workspace
+from nakama_kun.tools.safety import assert_within_workspace, is_within_workspace
 
 
 class ListFilesTool(BaseTool):
@@ -53,7 +53,12 @@ class ListFilesTool(BaseTool):
                     error=f"'{safe_path}' is not a directory or does not exist.",
                 )
 
-            entries = sorted(safe_path.iterdir(), key=lambda p: (p.is_file(), p.name))
+            # Drop links whose target escapes the root before any stat, so the
+            # listing reveals nothing about paths outside the workspace.
+            entries = sorted(
+                (e for e in safe_path.iterdir() if is_within_workspace(e, self._workspace_root)),
+                key=lambda p: (p.is_file(), p.name),
+            )
             lines: list[str] = [f"Contents of '{safe_path}':"]
             for entry in entries:
                 rel = entry.relative_to(Path(self._workspace_root).resolve())

@@ -4,7 +4,8 @@ tests/test_tools.py — Unit tests for the nakama_kun tools package.
 Covers:
   - Path safety: assert_within_workspace raises on escape, passes on safe paths.
   - ReadFileTool: reads existing files, rejects missing files and path escapes.
-  - WriteFileTool: creates files, creates parent dirs, rejects path escapes.
+  - WriteFileTool: creates files after approval, creates parent dirs, rejects path
+    escapes, refuses when approval dependencies are missing.
   - ListFilesTool: lists a temp directory, rejects non-directories.
   - SearchFilesTool: finds matches, returns no-match message, handles bad regex.
   - RunCommandTool: success, non-zero exit, timeout guardrail.
@@ -14,12 +15,13 @@ Covers:
 
 from __future__ import annotations
 
-import subprocess
+import json
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 
+from nakama_kun.safety.manager import SafetyManager
+from nakama_kun.safety.models import AutoApprovalProvider
 from nakama_kun.tools.core.list_files import ListFilesTool
 from nakama_kun.tools.core.read_file import ReadFileTool
 from nakama_kun.tools.core.run_command import RunCommandTool
@@ -101,10 +103,16 @@ class TestReadFileTool:
 # ---------------------------------------------------------------------------
 
 
+def _approved_writer(root: Path) -> WriteFileTool:
+    return WriteFileTool(
+        str(root), safety_manager=SafetyManager(root), approval_provider=AutoApprovalProvider(True)
+    )
+
+
 class TestWriteFileTool:
     @pytest.mark.anyio
     async def test_writes_new_file(self, tmp_path: Path) -> None:
-        tool = WriteFileTool(str(tmp_path))
+        tool = _approved_writer(tmp_path)
         target = tmp_path / "output.txt"
         result = await tool.execute(path=str(target), content="nakama!")
         assert result.success
@@ -112,7 +120,7 @@ class TestWriteFileTool:
 
     @pytest.mark.anyio
     async def test_creates_parent_directories(self, tmp_path: Path) -> None:
-        tool = WriteFileTool(str(tmp_path))
+        tool = _approved_writer(tmp_path)
         target = tmp_path / "a" / "b" / "c.txt"
         result = await tool.execute(path=str(target), content="deep")
         assert result.success
@@ -120,7 +128,7 @@ class TestWriteFileTool:
 
     @pytest.mark.anyio
     async def test_path_escape_returns_error(self, tmp_path: Path) -> None:
-        tool = WriteFileTool(str(tmp_path))
+        tool = _approved_writer(tmp_path)
         result = await tool.execute(path="/etc/hacked.txt", content="x")
         assert not result.success
 
@@ -129,6 +137,16 @@ class TestWriteFileTool:
         tool = WriteFileTool(str(tmp_path))
         result = await tool.execute(content="no path")
         assert not result.success
+
+    @pytest.mark.anyio
+    async def test_without_approval_dependencies_refuses(self, tmp_path: Path) -> None:
+        tool = WriteFileTool(str(tmp_path))
+        target = tmp_path / "unapproved.txt"
+        result = await tool.execute(path=str(target), content="x")
+        assert not result.success
+        assert result.error is not None
+        assert "approval" in result.error
+        assert not target.exists()
 
 
 # ---------------------------------------------------------------------------
@@ -231,11 +249,36 @@ class TestRunCommandTool:
 
     @pytest.mark.anyio
     async def test_timeout_raises_command_timeout_error(self, tmp_path: Path) -> None:
+        (tmp_path / "nap.py").write_text("import time\ntime.sleep(30)\n")
         tool = RunCommandTool(cwd=str(tmp_path))
-        with patch("subprocess.run") as mock_run:
-            mock_run.side_effect = subprocess.TimeoutExpired(cmd="sleep 99", timeout=1)
-            with pytest.raises(CommandTimeoutError):
-                await tool.execute(cmd="sleep 99", timeout=1)
+        with pytest.raises(CommandTimeoutError):
+            await tool.execute(cmd="python nap.py", timeout=1)
+
+    @pytest.mark.anyio
+    async def test_result_keeps_stdout_stderr_and_exit_code(self, tmp_path: Path) -> None:
+        tool = RunCommandTool(cwd=str(tmp_path))
+        result = await tool.execute(cmd="echo out && echo err >&2 && exit 3")
+        assert not result.success
+        data = json.loads(result.output or "{}")
+        assert data == {"success": False, "exit_code": 3, "stdout": "out\n", "stderr": "err\n"}
+
+    @pytest.mark.anyio
+    async def test_approved_missing_program_reports_exit_127(self, tmp_path: Path) -> None:
+        class _Yes:
+            async def approve_command(self, cmd: str, reason: str) -> bool:
+                return True
+
+        tool = RunCommandTool(cwd=str(tmp_path), approver=_Yes())
+        result = await tool.execute(cmd="no-such-program-xyz --version")
+        assert not result.success
+        assert json.loads(result.output or "{}")["exit_code"] == 127
+
+    @pytest.mark.anyio
+    async def test_policy_denial_returns_error_without_running(self, tmp_path: Path) -> None:
+        tool = RunCommandTool(cwd=str(tmp_path))
+        result = await tool.execute(cmd="touch ok.txt && sudo touch /root/x")
+        assert not result.success and "POLICY_DENIED" in (result.error or "")
+        assert not (tmp_path / "ok.txt").exists()
 
     @pytest.mark.anyio
     async def test_missing_cmd_returns_error(self, tmp_path: Path) -> None:
@@ -367,3 +410,64 @@ class TestToolRouter:
         result = await router.dispatch("broken", {})
         assert not result.success
         assert "internal boom" in (result.error or "")
+
+
+# ---------------------------------------------------------------------------
+# ToolRouter under a task budget (issue #11)
+# ---------------------------------------------------------------------------
+
+
+class TestToolRouterBudget:
+    @pytest.mark.anyio
+    async def test_exhausted_budget_never_dispatches(self) -> None:
+        from nakama_kun.orchestration.budget import (
+            BudgetExhausted,
+            TaskBudget,
+            task_budget_scope,
+        )
+
+        executed: list[bool] = []
+
+        class Recorder(_DummyTool):
+            async def execute(self, **kwargs: object) -> ToolResult:
+                executed.append(True)
+                return ToolResult(success=True)
+
+        registry = ToolRegistry()
+        registry.register(Recorder())
+        router = ToolRouter(registry)
+        budget = TaskBudget(max_tool_calls=0)
+        with task_budget_scope(budget), pytest.raises(BudgetExhausted, match="tools"):
+            await router.dispatch("dummy", {})
+        assert executed == []
+        assert budget.tool_calls_attempted == 1
+        assert budget.tool_calls_dispatched == 0
+
+    @pytest.mark.anyio
+    async def test_stalled_tool_returns_promptly_as_stalled(self) -> None:
+        import asyncio
+
+        from nakama_kun.orchestration.budget import (
+            DependencyStalled,
+            TaskBudget,
+            task_budget_scope,
+        )
+
+        class Sleeper(_DummyTool):
+            async def execute(self, **kwargs: object) -> ToolResult:
+                await asyncio.sleep(3600)
+                return ToolResult(success=True)
+
+        registry = ToolRegistry()
+        registry.register(Sleeper())
+        router = ToolRouter(registry)
+        budget = TaskBudget(max_seconds=0.05)
+        with task_budget_scope(budget), pytest.raises(DependencyStalled):
+            await router.dispatch("dummy", {})
+        assert budget.outcome == "stalled"
+
+    @pytest.mark.anyio
+    async def test_no_budget_keeps_plain_dispatch(self) -> None:
+        registry = ToolRegistry()
+        registry.register(_DummyTool())
+        assert (await ToolRouter(registry).dispatch("dummy", {})).success

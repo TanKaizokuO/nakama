@@ -1,19 +1,16 @@
 from __future__ import annotations
 
-import json
-import os
 import time
 from pathlib import Path
-from unittest.mock import patch
 
 import networkx as nx
-import pytest
 
-from nakama_kun.workspace.models import ProjectSnapshot, Symbol, TestInfo as WorkspaceTestInfo, GitInfo
-from nakama_kun.workspace.dependency_graph import DependencyGraphBuilder
-from nakama_kun.workspace.impact_analyzer import ImpactAnalyzer
 from nakama_kun.workspace.architecture_summary import ArchitectureSummaryBuilder
 from nakama_kun.workspace.context import WorkspaceContextBuilder
+from nakama_kun.workspace.dependency_graph import DependencyGraphBuilder
+from nakama_kun.workspace.impact_analyzer import ImpactAnalyzer
+from nakama_kun.workspace.models import GitInfo, ProjectSnapshot, Symbol
+from nakama_kun.workspace.models import TestInfo as WorkspaceTestInfo
 
 
 def test_dependency_graph_builder_and_circular_imports(tmp_path: Path) -> None:

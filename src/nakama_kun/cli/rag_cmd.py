@@ -1,8 +1,10 @@
 from __future__ import annotations
 
-import typer
+import contextlib
 import os
 from pathlib import Path
+
+import typer
 from rich.console import Console
 from rich.panel import Panel
 
@@ -85,7 +87,7 @@ def stats_command() -> None:
         total_chunks = sum(d.chunk_count for d in docs)
         
         # Breakdown by type
-        type_counts = {}
+        type_counts: dict[str, int] = {}
         for d in docs:
             type_counts[d.type] = type_counts.get(d.type, 0) + 1
 
@@ -94,13 +96,11 @@ def stats_command() -> None:
             total = 0
             if path.is_file():
                 return path.stat().st_size
-            for root, dirs, files in os.walk(path):
+            for root, _dirs, files in os.walk(path):
                 for f in files:
                     fp = os.path.join(root, f)
-                    try:
+                    with contextlib.suppress(OSError):
                         total += os.path.getsize(fp)
-                    except OSError:
-                        pass
             return total
 
         chroma_size = get_dir_size(indexer.chroma_dir)

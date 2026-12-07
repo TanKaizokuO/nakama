@@ -1,20 +1,17 @@
 from __future__ import annotations
 
-import json
-from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from nakama_kun.agents.models import (
-    AgentMessage,
     SupervisorDecision,
     TaskDelegation,
     parse_supervisor_decision,
 )
 from nakama_kun.agents.registry import AgentCapabilityRegistry
 from nakama_kun.agents.supervisor import SupervisorAgent
-from nakama_kun.ai.models.message import Message
 from nakama_kun.ai.models.response import AIResponse, TokenUsage
 from nakama_kun.orchestration.state import merge_dicts, merge_lists
 from nakama_kun.orchestration.workflow import build_agent_graph
@@ -152,7 +149,7 @@ async def test_supervisor_agent_fallback_and_telemetry() -> None:
 
 
 @pytest.mark.anyio
-async def test_supervisor_dynamic_routing_and_workflow() -> None:
+async def test_supervisor_dynamic_routing_and_workflow(tmp_path: Path) -> None:
     chat_service = MagicMock()
     chat_service.provider = MagicMock()
     chat_service.provider.settings = MagicMock()
@@ -235,6 +232,7 @@ async def test_supervisor_dynamic_routing_and_workflow() -> None:
         planner_service=planner_svc,
         tool_registry=registry,
         tool_router=router,
+        workspace_root=str(tmp_path),
     ).compile()
 
     initial_state = {
@@ -276,12 +274,22 @@ async def test_supervisor_dynamic_routing_and_workflow() -> None:
     }
 
     res = await graph.ainvoke(initial_state)
-    assert res["status"] == "done"
+    # No file changed on disk, so the evidence gate ends the run as incomplete.
+    assert res["status"] == "incomplete"
     assert res["active_agent"] == "SupervisorAgent"
-    assert res["final_response"] == "Final supervisor response completed successfully."
+    assert "## Outcome: incomplete" in res["final_response"]
     
     # Telemetry should be populated
     util = res["supervisor_telemetry"]["agent_utilization"]
     assert util.get("RetrieverAgent", 0) >= 1
     assert util.get("CoderAgent", 0) >= 1
     assert util.get("ReviewerAgent", 0) >= 1
+
+
+@pytest.mark.parametrize("task_type", ["retrieval", "RETRIEVAL"])
+def test_supervisor_fallback_matches_retrieval_task_type_case_insensitively(task_type: str) -> None:
+    agent = SupervisorAgent(MagicMock())
+    decision = agent._get_fallback_decision(
+        {"goal": "Where is X defined?", "active_agent": "RetrieverAgent", "task_type": task_type}, []
+    )
+    assert decision.next_agents == ["ReviewerAgent"]

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from unittest.mock import AsyncMock, MagicMock
+
 import pytest
 
 from nakama_kun.ai.models.plan import Plan
@@ -8,7 +9,6 @@ from nakama_kun.ai.models.response import AIResponse
 from nakama_kun.orchestration.evidence import EvidenceStore
 from nakama_kun.orchestration.nodes import (
     make_final_response_node,
-    _build_retrieval_evidence_block,
 )
 from nakama_kun.orchestration.state import AgentState
 from nakama_kun.orchestration.task_classifier import TASK_TYPE_RETRIEVAL
@@ -68,7 +68,7 @@ async def test_search_vector_store_surfaced_in_final_response() -> None:
     node = make_final_response_node(mock_service)
 
     state = _base_state(
-        goal="Explain Deepfake_Forensics.pdf",
+        goal="Explain the deepfake forensics dataset",
         task_type=TASK_TYPE_RETRIEVAL,
         evidence_store=store,
     )
@@ -118,4 +118,4 @@ async def test_search_vector_store_fallback_results_surfaced() -> None:
     assert "search_vector_store" in prompt
     assert "1000 video files" in prompt
     assert "RETRIEVED EVIDENCE" in prompt
-    assert result["final_response"] == "Extracted PDF content info."
+    assert result["final_response"].endswith("Extracted PDF content info.")

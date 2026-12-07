@@ -6,7 +6,6 @@ import os
 from typing import Any
 
 from nakama_kun.tools.interfaces import BaseTool, ToolResult
-from nakama_kun.tools.safety import assert_within_workspace
 
 
 class WriteFileTool(BaseTool):
@@ -50,28 +49,35 @@ class WriteFileTool(BaseTool):
         content: str = kwargs.get("content", "")
         if not path:
             return ToolResult(success=False, error="'path' argument is required.")
-        try:
-            if self.safety_manager is not None and self.approval_provider is not None:
-                # Route through safety manager
-                proposal = self.safety_manager.propose_change(path, content)
-                applied = await self.safety_manager.apply_proposal(proposal, self.approval_provider)
-                if not applied:
-                    return ToolResult(
-                        success=False,
-                        error=f"File write to '{path}' was rejected by the user.",
-                    )
-                return ToolResult(
-                    success=True,
-                    output=f"Successfully wrote {len(content)} characters to '{proposal.file_path}' after approval.",
+        # Fail closed: a write needs both the safety manager (path policy, diff,
+        # rollback log) and an approval provider. There is no unapproved fallback.
+        if self.safety_manager is None or self.approval_provider is None:
+            missing = [
+                name
+                for name, dep in (
+                    ("safety_manager", self.safety_manager),
+                    ("approval_provider", self.approval_provider),
                 )
-
-            # Fallback to direct write
-            safe_path = assert_within_workspace(path, self._workspace_root)
-            safe_path.parent.mkdir(parents=True, exist_ok=True)
-            safe_path.write_text(content, encoding="utf-8")
+                if dep is None
+            ]
+            return ToolResult(
+                success=False,
+                error=(
+                    f"File write to '{path}' refused: approval is required but "
+                    f"{', '.join(missing)} is not configured."
+                ),
+            )
+        try:
+            proposal = self.safety_manager.propose_change(path, content)
+            applied = await self.safety_manager.apply_proposal(proposal, self.approval_provider)
+            if not applied:
+                return ToolResult(
+                    success=False,
+                    error=f"File write to '{path}' was rejected by the user.",
+                )
             return ToolResult(
                 success=True,
-                output=f"Successfully wrote {len(content)} characters to '{safe_path}'.",
+                output=f"Successfully wrote {len(content)} characters to '{proposal.file_path}' after approval.",
             )
         except Exception as exc:
             return ToolResult(success=False, error=str(exc))

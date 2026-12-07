@@ -62,7 +62,7 @@ The new consistent command semantics have been validated using unit and integrat
   - `test_run_command_chained_json`: Verifies chained commands correctly propagate final exit codes and mixed stdout/stderr.
   - `test_verification_layer_parses_json`: Confirms the `VerificationLayer` successfully detects, parses, and extracts `stdout` and `stderr` from the JSON command outputs.
   - `test_run_command_truncation`: Verifies output truncation when standard output/error exceeds limits.
-  - `test_run_command_mixed_outputs`: Verifies concurrent standard output and standard error stream capture.
+  - `test_run_command_mixed_outputs`: Verifies that standard output and standard error are each captured into their own fields.
 
 All **167 tests** run and pass successfully in the workspace:
 ```bash

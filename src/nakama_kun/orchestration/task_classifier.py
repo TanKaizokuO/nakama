@@ -6,15 +6,16 @@ Determines whether a user goal matches a specific TaskType.
 from __future__ import annotations
 
 import re
-from enum import Enum
-from typing import Any, Tuple, List
+from enum import Enum, StrEnum
+from typing import Any
+
 from loguru import logger
 
 # ---------------------------------------------------------------------------
 # Task type Enum
 # ---------------------------------------------------------------------------
 
-class TaskType(str, Enum):
+class TaskType(StrEnum):
     ANALYSIS = "analysis"
     DOCUMENTATION = "documentation"
     CODE_MODIFICATION = "code_modification"
@@ -29,7 +30,7 @@ class TaskType(str, Enum):
         if isinstance(other, str):
             return self.value.lower() == other.lower()
         if isinstance(other, Enum):
-            return self.value.lower() == other.value.lower()
+            return bool(self.value.lower() == other.value.lower())
         return super().__eq__(other)
 
     def __ne__(self, other: Any) -> bool:
@@ -53,7 +54,7 @@ TASK_TYPE_MODIFICATION = TaskType.CODE_MODIFICATION
 class ClassificationRule:
     """A rule mapping a set of patterns to a TaskType with scoring weight."""
 
-    def __init__(self, task_type: TaskType, patterns: List[str], weight: float = 1.0):
+    def __init__(self, task_type: TaskType, patterns: list[str], weight: float = 1.0):
         self.task_type = task_type
         self.compiled_patterns = []
         for pat in patterns:
@@ -89,7 +90,7 @@ class TaskClassifier:
         self._doc_keywords = [re.compile(rf"\b{pat}\b", re.IGNORECASE) for pat in ["readme", "documentation", "document", "guide", "docs"]]
         self._read_only_verbs = [re.compile(rf"\b{pat}\b", re.IGNORECASE) for pat in ["read", "view", "print", "cat", "display", "contents of", "show"]]
 
-    def classify(self, goal: str) -> Tuple[TaskType, float, str]:
+    def classify(self, goal: str) -> tuple[TaskType, float, str]:
         """Classifies a task goal and returns the TaskType, confidence, and reasoning."""
         # Clean goal string
         normalised = goal.strip()

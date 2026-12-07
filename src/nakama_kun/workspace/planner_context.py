@@ -11,7 +11,7 @@ class PlannerContextBuilder:
     """Builder providing workspace code intelligence (symbol locations, module ownership) for the planner."""
 
     def __init__(self, workspace_root: str | Path | None = None) -> None:
-        self.workspace_root = Path(workspace_root or os.getcwd()).resolve()
+        self.workspace_root = Path(workspace_root or os.environ.get("WORKSPACE_ROOT") or os.getcwd()).resolve()
         self.index_service = SymbolIndexService(self.workspace_root)
 
     def get_function_locations(self) -> dict[str, list[dict[str, Any]]]:

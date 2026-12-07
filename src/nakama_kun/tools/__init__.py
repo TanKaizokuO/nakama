@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 from typing import Any
 
+from nakama_kun.tools.adapters import MCPToolAdapter
 from nakama_kun.tools.core import (
     ListFilesTool,
     ReadFileTool,
@@ -19,6 +20,7 @@ from nakama_kun.tools.core import (
     SearchVectorStoreTool,
     WriteFileTool,
 )
+from nakama_kun.tools.discovery import ToolDiscoveryService
 from nakama_kun.tools.exceptions import (
     CommandTimeoutError,
     PathEscapeError,
@@ -26,8 +28,6 @@ from nakama_kun.tools.exceptions import (
     UnknownToolError,
 )
 from nakama_kun.tools.interfaces import BaseTool, ToolResult, UnifiedTool
-from nakama_kun.tools.adapters import MCPToolAdapter
-from nakama_kun.tools.discovery import ToolDiscoveryService
 from nakama_kun.tools.registry import ToolRegistry
 from nakama_kun.tools.router import ToolRouter
 from nakama_kun.tools.safety import assert_within_workspace
@@ -38,6 +38,7 @@ def build_default_registry(
     safety_manager: Any = None,
     approval_provider: Any = None,
     mcp_tools: list[BaseTool] | None = None,
+    command_approver: Any = None,
 ) -> ToolRegistry:
     """Create a :class:`ToolRegistry` loaded with all core workspace tools.
 
@@ -47,6 +48,9 @@ def build_default_registry(
         safety_manager: SafetyManager to proposal checks.
         approval_provider: ApprovalProvider to request user confirms.
         mcp_tools: Optional list of MCP tools to register.
+        command_approver: Interactive approver for approval-required shell
+            commands.  ``None`` (the default) means non-interactive: such
+            commands are refused without running.
 
     Returns:
         A fully-populated :class:`ToolRegistry`.
@@ -62,7 +66,7 @@ def build_default_registry(
     registry.register(ListFilesTool(root))
     registry.register(SearchFilesTool(root))
     registry.register(SearchVectorStoreTool(root))
-    registry.register(RunCommandTool(cwd=root))
+    registry.register(RunCommandTool(cwd=root, approver=command_approver))
     if mcp_tools:
         for tool in mcp_tools:
             registry.register(tool)

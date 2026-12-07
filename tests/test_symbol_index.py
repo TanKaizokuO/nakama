@@ -1,15 +1,12 @@
 from __future__ import annotations
 
-import json
 import os
 import time
 from pathlib import Path
-from unittest.mock import patch
 
-from nakama_kun.workspace.models import Symbol
+from nakama_kun.workspace.planner_context import PlannerContextBuilder
 from nakama_kun.workspace.symbol_extractor import PythonSymbolExtractor
 from nakama_kun.workspace.symbol_index_service import SymbolIndexService
-from nakama_kun.workspace.planner_context import PlannerContextBuilder
 
 
 def test_python_symbol_extractor(tmp_path: Path) -> None:

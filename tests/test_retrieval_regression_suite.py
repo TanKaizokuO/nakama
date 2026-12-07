@@ -1,18 +1,21 @@
 from __future__ import annotations
 
-import pytest
 from unittest.mock import AsyncMock, MagicMock
 
-from nakama_kun.ai.models.message import Message, ToolCall
-from nakama_kun.ai.models.response import AIResponse, TokenUsage
+import pytest
+
+from nakama_kun.ai.models.message import ToolCall
 from nakama_kun.ai.models.plan import Plan
+from nakama_kun.ai.models.response import AIResponse, TokenUsage
+from nakama_kun.orchestration.nodes import (
+    make_executor_node,
+    make_final_response_node,
+)
 from nakama_kun.orchestration.state import AgentState
 from nakama_kun.orchestration.task_classifier import TASK_TYPE_RETRIEVAL
 from nakama_kun.orchestration.workflow import route_after_executor, route_after_review
-from nakama_kun.orchestration.nodes import make_executor_node, make_final_response_node, make_reviewer_node
-from nakama_kun.tools import ToolRegistry, ToolRouter, ToolResult
+from nakama_kun.tools import ToolRegistry, ToolResult, ToolRouter
 from nakama_kun.tools.interfaces import BaseTool
-
 
 # ---------------------------------------------------------------------------
 # Test Mocks and Helpers
@@ -200,13 +203,13 @@ async def test_regression_file_reading() -> None:
 
 @pytest.mark.anyio
 async def test_regression_pdf_explanation() -> None:
-    # Scenario 3: PDF Explanation
-    tc = _make_tool_call("search_vector_store", {"query": "deepfake models"})
+    # Scenario 3: PDF Explanation (extraction must name the requested PDF)
+    tc = _make_tool_call("run_command", {"cmd": "pdftotext project_report.pdf -"})
     chat_service = MagicMock()
     chat_service.chat_with_tools = AsyncMock(return_value=_make_ai_response(finish_reason="tool_calls", tool_calls=[tc]))
 
     registry = ToolRegistry()
-    registry.register(MockSearchVectorStoreTool())
+    registry.register(MockRunCommandTool())
     router = ToolRouter(registry)
 
     executor_node = make_executor_node(chat_service, registry, router)
@@ -306,3 +309,72 @@ async def test_regression_missing_pdf() -> None:
     assert res_exec["goal_satisfied"] is False
     state.update(res_exec)
     assert route_after_executor(state) == "verifier"
+
+
+# ---------------------------------------------------------------------------
+# Target-aware satisfaction (issue #10)
+# ---------------------------------------------------------------------------
+
+
+def _read(path: str, content: str = "data", success: bool = True) -> dict:
+    return {"tool": "read_file", "arguments": {"path": path}, "success": success, "content": content}
+
+
+def _listing(path: str) -> dict:
+    return {"tool": "list_files", "arguments": {"path": path}, "success": True, "content": "a.py"}
+
+
+@pytest.mark.parametrize(
+    "goal,tool_results,expected",
+    [
+        # exact single target
+        ("What timeout does settings_prod.py set?", [_read("settings_prod.py")], True),
+        # observed path under a directory still names the requested file
+        ("What timeout does settings_prod.py set?", [_read("/ws/settings_prod.py")], True),
+        # wrong target: a neighbouring file is not the requested one
+        ("What timeout does settings_prod.py set?", [_read("settings.py")], False),
+        # all of several targets
+        ("Compare conf/a.conf and conf/b.conf", [_read("conf/a.conf"), _read("conf/b.conf")], True),
+        # partial multi-target
+        ("Compare conf/a.conf and conf/b.conf", [_read("conf/a.conf")], False),
+        # empty output and failed reads are not evidence
+        ("What timeout does settings_prod.py set?", [_read("settings_prod.py", "  ")], False),
+        ("What timeout does settings_prod.py set?", [_read("settings_prod.py", success=False)], False),
+        # nonempty but untargeted: ambiguous goals never short-circuit
+        ("Which modules declare a VERSION constant?", [_read("pkg/core.py")], False),
+        ("List the files in the current directory", [_listing(".")], False),
+        # listing must be of the requested directory
+        ("List the modules in the plugins directory", [_listing("plugins")], True),
+        ("List the modules in the plugins directory", [_listing(".")], False),
+        # running a script is not proven by reading it
+        ("Run python dep_check.py and report its result.", [_read("dep_check.py")], False),
+    ],
+)
+def test_goal_satisfaction_requires_every_requested_target(
+    goal: str, tool_results: list[dict], expected: bool
+) -> None:
+    from nakama_kun.orchestration.goal_satisfaction import check_goal_satisfaction
+
+    result = check_goal_satisfaction(task=goal, task_type=TASK_TYPE_RETRIEVAL, tool_outputs=tool_results)
+    assert result.goal_satisfied is expected, result.explanation
+
+
+def test_modification_never_satisfied_even_with_target_evidence() -> None:
+    from nakama_kun.orchestration.goal_satisfaction import check_goal_satisfaction
+
+    result = check_goal_satisfaction(
+        task="Fix the bug in calc.py", task_type="code_modification", tool_outputs=[_read("calc.py")]
+    )
+    assert result.goal_satisfied is False
+
+
+@pytest.mark.anyio
+async def test_regression_wrong_target_not_reported_as_success() -> None:
+    state = _get_base_state("What timeout does settings_prod.py set?")
+    state["tool_results"] = [_read("settings.py", "TIMEOUT = 5")]
+    mock_llm_service = MagicMock()
+    mock_llm_service.provider = MagicMock()
+    mock_llm_service.provider.generate = AsyncMock(return_value=_make_ai_response("The timeout is 5."))
+    res = await make_final_response_node(mock_llm_service)(state)
+    assert res["status"] != "done"
+    assert "settings_prod.py" in res["final_response"]

@@ -129,20 +129,24 @@ class MCPSettings(BaseSettings):
 
         # Load any servers defined only in mcp.yaml
         for name, yaml_cfg in yaml_servers.items():
-            if name not in final_servers and name not in json_servers:
-                if isinstance(yaml_cfg, dict):
-                    enabled = yaml_cfg.get("enabled", True)
-                    if not enabled:
-                        continue
-                    command = yaml_cfg.get("command")
-                    if command:
-                        args = yaml_cfg.get("args") or []
-                        env = yaml_cfg.get("env")
-                        final_servers[name] = MCPServerConfig(
-                            command=command,
-                            args=args,
-                            env=env
-                        )
+            if (
+                name in final_servers
+                or name in json_servers
+                or not isinstance(yaml_cfg, dict)
+            ):
+                continue
+            enabled = yaml_cfg.get("enabled", True)
+            if not enabled:
+                continue
+            command = yaml_cfg.get("command")
+            if command:
+                args = yaml_cfg.get("args") or []
+                env = yaml_cfg.get("env")
+                final_servers[name] = MCPServerConfig(
+                    command=command,
+                    args=args,
+                    env=env
+                )
 
         return final_servers
 

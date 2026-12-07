@@ -4,16 +4,16 @@ import os
 from pathlib import Path
 from typing import Any
 
-from nakama_kun.workspace.analyzer import ProjectAnalysis, WorkspaceAnalyzer
-from nakama_kun.workspace.scanner import DirectoryScanner
+from nakama_kun.workspace.analyzer import WorkspaceAnalyzer
 from nakama_kun.workspace.models import ProjectSnapshot
+from nakama_kun.workspace.scanner import DirectoryScanner
 
 
 class WorkspaceContextBuilder:
     """Orchestrates scanning and analysis to construct a concise Markdown context summary."""
 
     def __init__(self, workspace_root: str | Path | None = None) -> None:
-        self.workspace_root = Path(workspace_root or os.getcwd()).resolve()
+        self.workspace_root = Path(workspace_root or os.environ.get("WORKSPACE_ROOT") or os.getcwd()).resolve()
         self.scanner = DirectoryScanner(self.workspace_root)
         self.analyzer = WorkspaceAnalyzer(self.workspace_root)
 
@@ -24,8 +24,8 @@ class WorkspaceContextBuilder:
         snapshot = None
         if snapshot_path.exists():
             try:
-                with open(snapshot_path, encoding="utf-8") as f:
-                    snapshot = ProjectSnapshot.model_validate_json(f.read())
+                with open(snapshot_path, encoding="utf-8") as snapshot_file:
+                    snapshot = ProjectSnapshot.model_validate_json(snapshot_file.read())
             except Exception as e:
                 from loguru import logger
                 logger.warning(f"Failed to load cached workspace snapshot: {e}")
@@ -54,7 +54,9 @@ class WorkspaceContextBuilder:
             if arch_summary_path.exists():
                 arch_summary = arch_summary_path.read_text(encoding="utf-8")
             else:
-                from nakama_kun.workspace.architecture_summary import ArchitectureSummaryBuilder
+                from nakama_kun.workspace.architecture_summary import (
+                    ArchitectureSummaryBuilder,
+                )
                 builder = ArchitectureSummaryBuilder(self.workspace_root)
                 arch_summary = builder.build_and_cache_summary(
                     snapshot, analyzer.index_service.symbols, analyzer.graph
@@ -72,11 +74,12 @@ class WorkspaceContextBuilder:
             relevant_symbols = []
             matched_files = set()
             for sym in analyzer.index_service.symbols:
-                if sym.type != "import":
-                    # Match name exactly or case-insensitively
-                    if sym.name in words or sym.name.lower() in [w.lower() for w in words]:
-                        relevant_symbols.append(sym)
-                        matched_files.add(sym.file)
+                # Match name exactly or case-insensitively
+                if sym.type != "import" and (
+                    sym.name in words or sym.name.lower() in [w.lower() for w in words]
+                ):
+                    relevant_symbols.append(sym)
+                    matched_files.add(sym.file)
             
             # Also match files mentioned in the goal
             for f in snapshot.files:

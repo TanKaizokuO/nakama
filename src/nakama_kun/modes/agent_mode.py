@@ -21,12 +21,12 @@ from __future__ import annotations
 
 import asyncio
 import collections
+import contextlib
 import os
 import time
 from typing import Any
 
 import questionary
-from rich.align import Align
 from rich.layout import Layout
 from rich.live import Live
 from rich.markdown import Markdown
@@ -48,7 +48,6 @@ from nakama_kun.modes.base import BaseMode
 from nakama_kun.tools import ToolRegistry, ToolRouter, build_default_registry
 from nakama_kun.ui.console import console
 from nakama_kun.ui.menus import _MENU_STYLE
-
 
 # ---------------------------------------------------------------------------
 # Node label mapping: internal graph name → human-readable short label
@@ -105,9 +104,18 @@ class AgentMode(BaseMode):
         self._workspace_root = workspace_root or os.getcwd()
 
         from nakama_kun.safety.manager import SafetyManager
-        from nakama_kun.safety.terminal import TerminalApprovalProvider
+        from nakama_kun.safety.terminal import (
+            TerminalApprovalProvider,
+            TerminalCommandApprover,
+        )
 
         self.safety_manager = safety_manager or SafetyManager(self._workspace_root)
+        # Shell-command approval is terminal-only: callers that inject their
+        # own approval provider (Telegram, tests) run non-interactively, so
+        # approval-required commands are refused there.
+        self.command_approver: Any = (
+            TerminalCommandApprover() if approval_provider is None else None
+        )
         self.approval_provider = approval_provider or TerminalApprovalProvider()
 
         if tool_registry is not None:
@@ -117,6 +125,7 @@ class AgentMode(BaseMode):
                 self._workspace_root,
                 safety_manager=self.safety_manager,
                 approval_provider=self.approval_provider,
+                command_approver=self.command_approver,
             )
 
         self._router = ToolRouter(self._registry)
@@ -244,10 +253,11 @@ class AgentMode(BaseMode):
 
         from loguru import logger
 
-        from nakama_kun.ai.services.planner_service import PlannerService
         from nakama_kun.memory import get_memory_repository
-        from nakama_kun.orchestration.nodes import RESEARCH_THRESHOLD
-        from nakama_kun.orchestration.workflow import build_agent_graph
+        from nakama_kun.orchestration.runner import (
+            build_initial_state,
+            compile_agent_graph,
+        )
         from nakama_kun.rag import get_retriever
         from nakama_kun.utils.telemetry import (
             TelemetryCollector,
@@ -265,8 +275,12 @@ class AgentMode(BaseMode):
         start_time_val = time.time()
         token_start = request_start_time_ctx.set(start_time_val)
 
-        from nakama_kun.utils.telemetry_events import RequestStarted, TaskClassified, WorkflowSelected
         from nakama_kun.orchestration.task_classifier import TaskClassifier
+        from nakama_kun.utils.telemetry_events import (
+            RequestStarted,
+            TaskClassified,
+            WorkflowSelected,
+        )
         
         telemetry = TelemetryCollector.get_instance()
         telemetry.reset_for_request(req_id, start_time_val)
@@ -290,8 +304,6 @@ class AgentMode(BaseMode):
         timeline_events: collections.deque[str] = collections.deque(maxlen=200)
         verbose_logs: collections.deque[str] = collections.deque(maxlen=500)
 
-        session_start: float = time.monotonic()
-
         def _ts() -> str:
             return time.strftime("%H:%M:%S")
 
@@ -299,12 +311,14 @@ class AgentMode(BaseMode):
 
         # ── Telemetry subscription ─────────────────────────────────────
         from queue import Queue
-        telemetry_queue: Queue = Queue()
-        telemetry_events: collections.deque = collections.deque(maxlen=200)
-        last_rag_event = [None]
-        last_mcp_event = [None]
 
-        def _handle_telemetry(event: Any) -> None:
+        from nakama_kun.telemetry.events import TelemetryEvent
+        telemetry_queue: Queue[TelemetryEvent] = Queue()
+        telemetry_events: collections.deque[TelemetryEvent] = collections.deque(maxlen=200)
+        last_rag_event: list[TelemetryEvent | None] = [None]
+        last_mcp_event: list[TelemetryEvent | None] = [None]
+
+        def _handle_telemetry(event: TelemetryEvent) -> None:
             telemetry_queue.put(event)
 
         from nakama_kun.telemetry.event_bus import telemetry_bus
@@ -340,13 +354,9 @@ class AgentMode(BaseMode):
         sink_id = logger.add(local_log_handler, level="INFO")
 
         # ── LangGraph setup ────────────────────────────────────────────
-        planner_service = PlannerService(self._chat_service)
-        graph = build_agent_graph(
-            chat_service=self._chat_service,
-            planner_service=planner_service,
-            tool_registry=self._registry,
-            tool_router=self._router,
-        ).compile()
+        graph = compile_agent_graph(
+            self._chat_service, self._registry, self._router
+        )
 
         initial_messages = list(history)
         retriever = get_retriever(self._workspace_root)
@@ -355,43 +365,14 @@ class AgentMode(BaseMode):
             if rag_context:
                 initial_messages.append(Message(role="system", content=rag_context))
 
-        initial_state: dict[str, Any] = {
-            "goal": user_task,
-            "plan": None,
-            "required_artifacts": [],
-            "created_artifacts": [],
-            "missing_artifacts": [],
-            "research_budget_remaining": RESEARCH_THRESHOLD,
-            "delivery_mode": False,
-            "retry_memory": {
-                "completed_actions": [],
-                "failed_actions": [],
-                "failed_validations": [],
-                "reviewer_feedback": [],
-                "failed_attempt_signatures": [],
-            },
-            "messages": initial_messages,
-            "tool_results": [],
-            "reviewer_feedback": None,
-            "retry_count": 0,
-            "final_response": None,
-            "status": "planning",
-            "goal_satisfied": False,
-            "active_agent": "",
-            "agent_outputs": {},
-            "agent_metrics": {},
-            "retrieval_package": None,
-            "test_report": None,
-            "security_report": None,
-            "agent_messages": [],
-            "delegations": [],
-            "supervisor_telemetry": {
-                "agent_utilization": {},
-                "task_latency": [],
-                "delegation_history": [],
-                "failure_rates": {},
-            },
-        }
+        from nakama_kun.orchestration.budget import (
+            BudgetStop,
+            TaskBudget,
+            task_budget_scope,
+        )
+
+        task_budget = TaskBudget.from_env()
+        initial_state = build_initial_state(user_task, initial_messages, task_budget)
 
         history.append(Message(role="user", content=user_task))
 
@@ -685,6 +666,8 @@ class AgentMode(BaseMode):
         # ── Streaming execution + Live TUI ─────────────────────────────
         is_test = "PYTEST_CURRENT_TEST" in os.environ or not console.is_terminal
 
+        budget_scope = contextlib.ExitStack()
+        budget_scope.enter_context(task_budget_scope(task_budget, self._chat_service))
         try:
             if is_test:
                 try:
@@ -701,9 +684,8 @@ class AgentMode(BaseMode):
 
                         last_node[0] = node_name
 
-                        if node_name == "final_response":
-                            if node_data.get("final_response"):
-                                final_answer[0] = node_data["final_response"]
+                        if node_name == "final_response" and node_data.get("final_response"):
+                            final_answer[0] = node_data["final_response"]
 
                         if "tool_results" in node_data and node_data["tool_results"]:
                             latest_tool = node_data["tool_results"][-1]
@@ -754,9 +736,8 @@ class AgentMode(BaseMode):
                             last_node[0] = node_name
 
                             # Extract final response if this is the final_response node
-                            if node_name == "final_response":
-                                if node_data.get("final_response"):
-                                    final_answer[0] = node_data["final_response"]
+                            if node_name == "final_response" and node_data.get("final_response"):
+                                final_answer[0] = node_data["final_response"]
 
                             # Capture tool call events for timeline
                             if "tool_results" in node_data and node_data["tool_results"]:
@@ -793,7 +774,18 @@ class AgentMode(BaseMode):
                 # ── Exit alternate screen cleanly before questionary prompt ──
                 console.clear()
 
+        except BudgetStop:
+            # Terminal budget outcome: report it, never the model's own claim.
+            drain_telemetry_queue()
+            outcome = task_budget.outcome or "budget_exhausted"
+            timeline_events.append(f"[{_ts()}] ✗ {outcome}")
+            final_answer[0] = task_budget.stop_report()
+            try:
+                repo.save_task_metadata(task_id, user_task, outcome)
+            except Exception as e:
+                logger.warning(f"Failed to log task outcome: {e}")
         finally:
+            budget_scope.close()
             from nakama_kun.utils.telemetry_events import RequestCompleted
             elapsed = time.time() - start_time_val
             telemetry.emit(RequestCompleted(request_id=req_id, total_latency_s=elapsed, workflow="agent_execution", success=telemetry.request_success))
@@ -804,10 +796,8 @@ class AgentMode(BaseMode):
 
             stop_clock.set()
             clock_task.cancel()
-            try:
+            with contextlib.suppress(asyncio.CancelledError):
                 await clock_task
-            except asyncio.CancelledError:
-                pass
             logger.remove(sink_id)
 
         return final_answer[0]

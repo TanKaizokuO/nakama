@@ -10,23 +10,24 @@ from __future__ import annotations
 
 import json
 import os
+import re
+from pathlib import Path
 from typing import Any
 
 from loguru import logger
 
+from nakama_kun.orchestration.budget import current_budget
+from nakama_kun.orchestration.evidence import (
+    WRITE_TOOLS,
+    FileFingerprint,
+    fingerprint_file,
+    make_write_snapshot,
+)
+from nakama_kun.orchestration.goal_satisfaction import is_retrieval_task
+from nakama_kun.tools.command_policy import redact_command
 from nakama_kun.tools.interfaces import ToolResult
 from nakama_kun.tools.registry import ToolRegistry
 from nakama_kun.tools.safety import assert_within_workspace
-
-
-import json
-import re
-from typing import Any
-
-from loguru import logger
-
-from nakama_kun.tools.interfaces import ToolResult
-from nakama_kun.tools.registry import ToolRegistry
 
 
 def is_mutating_command(cmd: str) -> str | None:
@@ -163,6 +164,9 @@ class ToolRouter:
         Returns:
             A :class:`~nakama_kun.tools.interfaces.ToolResult`.
         """
+        budget = current_budget()
+        if budget is not None:
+            budget.note_tool_attempt()
         tool = self._registry.get(name)  # raises UnknownToolError if missing
         schema = tool.parameters
 
@@ -188,7 +192,7 @@ class ToolRouter:
             return _invalid_arguments(schema_error, schema)
 
         # Retrieval Safety Enforcement
-        if task_type == "RETRIEVAL":
+        if is_retrieval_task(task_type):
             blocked_tool_names = {"write_file", "create_file", "delete_file", "mkdir", "replace_file_content", "multi_replace_file_content"}
             is_blocked_name = (
                 name in blocked_tool_names 
@@ -205,7 +209,10 @@ class ToolRouter:
                 cmd = parsed_args.get("cmd", "")
                 reason_detail = is_mutating_command(cmd)
                 if reason_detail:
-                    reason = f"Blocked: {reason_detail} is prohibited in RETRIEVAL tasks. Command: '{cmd}'"
+                    reason = (
+                        f"Blocked: {reason_detail} is prohibited in RETRIEVAL tasks. "
+                        f"Command: '{redact_command(cmd)}'"
+                    )
                     
             if reason:
                 violation = {
@@ -232,18 +239,37 @@ class ToolRouter:
             except Exception as e:
                 resolved_path = f"Error resolving path: {e}"
 
+        log_args = parsed_args
+        if name == "run_command" and isinstance(parsed_args.get("cmd"), str):
+            log_args = {**parsed_args, "cmd": redact_command(parsed_args["cmd"])}
         logger.info(
             f"Requested tool: {name}\n"
             f"Resolved tool: {tool.__class__.__name__}\n"
-            f"Arguments: {parsed_args}\n"
+            f"Arguments: {log_args}\n"
             f"Workspace root: {workspace_root}\n"
             f"Resolved path: {resolved_path}"
         )
 
+        # Write boundary: fingerprint the target before and after the write so
+        # verification can tell created, overwritten, unchanged and reverted apart.
+        write_target: Path | None = None
+        before_write: FileFingerprint | None = None
+        if name in WRITE_TOOLS and path_arg and not resolved_path.startswith(("N/A", "Error resolving")):
+            write_target = Path(resolved_path)
+            before_write = fingerprint_file(write_target)
+
         try:
             import time as _time
+            # Budget boundary: an exhausted task budget raises BudgetStop here,
+            # before execute() is called; a stalled tool is cancelled at the
+            # deadline. BudgetStop is a BaseException, so it ends the task.
+            if budget is not None:
+                budget.begin_tool_call()
             _exec_start = _time.perf_counter()
-            result = await tool.execute(**parsed_args)
+            if budget is not None:
+                result = await budget.bounded(tool.execute(**parsed_args), f"tool '{name}'")
+            else:
+                result = await tool.execute(**parsed_args)
             _exec_latency_ms = (_time.perf_counter() - _exec_start) * 1000.0
             exception_info = "None"
         except Exception as exc:  # noqa: BLE001
@@ -251,6 +277,10 @@ class ToolRouter:
             logger.error(f"Tool '{name}' raised an unexpected error: {exc}")
             result = ToolResult(success=False, error=str(exc))
             exception_info = str(exc)
+
+        if write_target is not None and before_write is not None:
+            snapshot = make_write_snapshot(write_target, before_write, fingerprint_file(write_target))
+            result.metadata = {**result.metadata, "write_snapshot": snapshot}
 
         # Record tool call in telemetry
         from nakama_kun.utils.telemetry import TelemetryCollector

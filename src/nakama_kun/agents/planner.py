@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import json
+from collections.abc import Mapping
 from typing import Any
 
 from loguru import logger
@@ -11,6 +11,52 @@ from nakama_kun.ai.models.message import Message
 from nakama_kun.ai.models.plan import parse_plan
 from nakama_kun.rag import get_retriever
 from nakama_kun.workspace.context import WorkspaceContextBuilder
+
+
+def _bullets(items: list[str]) -> str:
+    return "\n".join(items) if items else "(none)"
+
+
+def render_retry_context(memory: Mapping[str, Any]) -> list[str]:
+    """Render the typed ``RetryMemory`` for the planner's refinement prompt.
+
+    Reads only the typed fields the planner node assembled (failed attempts
+    with their relevant-input scope, failed validation commands and reviewer
+    feedback), never the raw ``tool_results`` history.
+    """
+    attempts = []
+    for attempt in memory.get("failed_attempts", []):
+        inputs = sorted(attempt.get("relevant_inputs", {}))
+        scope = ", ".join(inputs) if inputs else "unknown (any edit re-enables it)"
+        error = str(attempt.get("error", ""))
+        attempts.append(
+            f"- Tool '{attempt.get('tool', '')}' failed with args: {attempt.get('arguments', '')}\n"
+            f"  Error: {error[:200]}\n"
+            f"  Relevant inputs: {scope}. An identical call stays blocked until one of them changes."
+        )
+    validations = []
+    for check in memory.get("validation_failures", []):
+        tests = ""
+        if check.get("failed") is not None or check.get("errors") is not None:
+            tests = (
+                f"; tests passed={check.get('passed')} failed={check.get('failed')} "
+                f"errors={check.get('errors')}"
+            )
+        validations.append(
+            f"- Validation '{check.get('cmd', '')}' failed (exit {check.get('exit_code')}{tests})\n"
+            f"  Output: {str(check.get('output', ''))[:200]}"
+        )
+    return [
+        "\n### Execution History",
+        "Completed Actions:",
+        _bullets(list(memory.get("completed_actions", []))),
+        "\nPrevious Failures:",
+        _bullets(attempts or list(memory.get("failed_actions", []))),
+        "\nFailed Validations:",
+        _bullets(validations or list(memory.get("failed_validations", []))),
+        "\nEarlier Reviewer Feedback:",
+        _bullets(list(memory.get("reviewer_feedback", []))[:-1]),
+    ]
 
 
 class PlannerAgent(BaseAgent):
@@ -37,7 +83,8 @@ class PlannerAgent(BaseAgent):
     @property
     def successful_plans(self) -> list[Any]:
         """Returns the history of plans that were successfully executed/approved."""
-        return self.memory.get("successful_plans", [])
+        plans: list[Any] = self.memory.get("successful_plans", [])
+        return plans
 
     def _build_tool_capability_summary(self) -> str:
         summary_lines = ["### Available Tools and Capability Summary\n"]
@@ -99,9 +146,9 @@ class PlannerAgent(BaseAgent):
         bundle = None
         try:
             from nakama_kun.config.memory import MemorySettings
-            from nakama_kun.memory.sqlite_store import SQLiteMemoryStore
-            from nakama_kun.memory.retriever import ExperienceRetriever
             from nakama_kun.memory.experience_planner import ExperienceAwarePlanner
+            from nakama_kun.memory.retriever import ExperienceRetriever
+            from nakama_kun.memory.sqlite_store import SQLiteMemoryStore
 
             settings = MemorySettings()
             if settings.memory_enabled:
@@ -136,33 +183,12 @@ class PlannerAgent(BaseAgent):
         if feedback:
             logger.info(f"[PlannerAgent] Refining plan based on reviewer feedback (retry {retry_count})...")
 
-            # Extract completed and failed actions
-            completed_actions = []
-            previous_failures = []
-            for r in state.get("tool_results", []):
-                tool_name = r.get("tool", "")
-                arguments = r.get("arguments", {})
-                success = r.get("success", False)
-                if success:
-                    completed_actions.append(f"- Tool '{tool_name}' succeeded with args: {json.dumps(arguments)}")
-                else:
-                    error = r.get("error") or r.get("content") or "unknown error"
-                    content_snippet = error[:200] + "..." if len(error) > 200 else error
-                    previous_failures.append(
-                        f"- Tool '{tool_name}' failed with args: {json.dumps(arguments)}\n"
-                        f"  Output/Error: {content_snippet}"
-                    )
-
             refinement_prompt = [
                 "Your previous plan failed to meet requirements. Please refine it.",
                 f"Original Goal: {goal}",
                 f"Reviewer Feedback: {feedback}",
-                "\n### Execution History",
-                "Completed Actions:",
-                "\n".join(completed_actions) if completed_actions else "(none)",
-                "\nPrevious Failures:",
-                "\n".join(previous_failures) if previous_failures else "(none)",
-                "\nPlease refine the plan to address the feedback and failures."
+                *render_retry_context(state.get("retry_memory") or {}),
+                "\nPlease refine the plan to address the feedback and failures.",
             ]
             user_prompt = "\n".join(refinement_prompt)
         else:

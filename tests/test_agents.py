@@ -11,7 +11,6 @@ from nakama_kun.agents.executor import ExecutorAgent
 from nakama_kun.agents.planner import PlannerAgent
 from nakama_kun.agents.reviewer import ReviewerAgent, parse_reviewer_handoff
 from nakama_kun.ai.models.message import ToolCall
-from nakama_kun.ai.models.plan import Plan
 from nakama_kun.ai.models.response import AIResponse
 from nakama_kun.ai.services.chat_service import ChatService
 from nakama_kun.orchestration.verification import (
@@ -67,6 +66,7 @@ def test_parse_reviewer_handoff() -> None:
 
 
 @pytest.mark.anyio
+@pytest.mark.usefixtures("isolated_planner_io")
 async def test_planner_agent_run(mock_chat_service: MagicMock) -> None:
     agent = PlannerAgent(mock_chat_service)
     
@@ -216,11 +216,14 @@ async def test_reviewer_agent_approved(mock_chat_service: MagicMock) -> None:
     }
 
     res = await agent.run(state)
-    assert res["reviewer_feedback"] is None
-    assert res["reviewer_route"] is None
-    assert res["status"] == "done"
+    # Approval alone cannot complete a modifying task: nothing changed on disk,
+    # so the evidence gate turns the approval into a revision request.
+    assert res["reviewer_feedback"].startswith("[REJECTED BY EVIDENCE GATE]")
+    assert "no file change was observed on disk" in res["reviewer_feedback"]
+    assert res["reviewer_route"] == "planner"
+    assert res["status"] == "planning"
     assert len(res["agent_history"]) == 1
-    assert res["agent_history"][0]["handoff"]["approved"] is True
+    assert res["agent_history"][0]["handoff"]["approved"] is False
 
 
 @pytest.mark.anyio

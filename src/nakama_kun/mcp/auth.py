@@ -1,10 +1,9 @@
 from __future__ import annotations
 
 import os
-import urllib.request
-import urllib.error
 import sqlite3
-from typing import Any
+import urllib.error
+import urllib.request
 
 
 class MCPAuthManager:
@@ -80,7 +79,7 @@ class MCPAuthManager:
                             host=host, port=int(port), user=user, password=password, dbname=db, conn_timeout=3
                         )
                         conn.close()
-                        return True, f"Postgres connection verified successfully using psycopg."
+                        return True, "Postgres connection verified successfully using psycopg."
                 except ImportError:
                     continue
                 except Exception as e:

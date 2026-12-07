@@ -20,6 +20,13 @@ from nakama_kun.ai.models.response import AIResponse, TokenUsage
 from nakama_kun.ai.providers.base_provider import BaseProvider
 
 
+def _output_cap() -> int | None:
+    """Output-token cap reserved by the active task budget, if any."""
+    from nakama_kun.orchestration.budget import current_output_cap
+
+    return current_output_cap()
+
+
 class OpenRouterProvider(BaseProvider):
     """OpenRouter LLM provider using the AsyncOpenAI SDK client."""
 
@@ -85,6 +92,10 @@ class OpenRouterProvider(BaseProvider):
                 "model": self.settings.model,
                 "messages": api_messages,
             }
+            # Never generate past what the task budget reserved for this call.
+            cap = _output_cap()
+            if cap is not None:
+                kwargs["max_tokens"] = cap
             if tools:
                 kwargs["tools"] = tools
             if tool_choice:
@@ -174,6 +185,10 @@ class OpenRouterProvider(BaseProvider):
                 "messages": api_messages,
                 "stream": True,
             }
+            # Never generate past what the task budget reserved for this call.
+            cap = _output_cap()
+            if cap is not None:
+                kwargs["max_tokens"] = cap
             if tools:
                 kwargs["tools"] = tools
             if tool_choice:

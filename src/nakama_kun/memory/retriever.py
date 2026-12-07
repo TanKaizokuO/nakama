@@ -1,22 +1,27 @@
 from __future__ import annotations
 
 import json
-import hashlib
-from collections import Counter
-from datetime import datetime, UTC
+from collections import OrderedDict
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+
+import chromadb
+from chromadb.api.types import Where
 from loguru import logger
 from pydantic import BaseModel, Field
 
-import chromadb
-
 from nakama_kun.config.memory import MemorySettings
 from nakama_kun.config.rag import RAGSettings
+from nakama_kun.memory.models import (
+    FailureRecord,
+    SuccessfulTask,
+    UserPreference,
+    retention_cutoff,
+    workspace_id_for,
+)
+from nakama_kun.memory.sqlite_store import MemoryStore
 from nakama_kun.rag import get_embedding_provider
 from nakama_kun.rag.vector_store import ChromaEmbeddingWrapper
-from nakama_kun.memory.models import SuccessfulTask, FailureRecord, UserPreference
-from nakama_kun.memory.sqlite_store import MemoryStore
 
 
 class ExperienceBundle(BaseModel):
@@ -77,11 +82,14 @@ class ExperienceRetriever:
     def __init__(self, store: MemoryStore, workspace_root: str | Path | None = None) -> None:
         self.store = store
         self.workspace_root = Path(workspace_root) if workspace_root else Path.cwd()
+        self.workspace_id = workspace_id_for(self.workspace_root)
 
         # Load settings
         mem_settings = MemorySettings()
-        vector_db_path = mem_settings.memory_vector_db_path
-        if not Path(vector_db_path).is_absolute():
+        self._cache_max = mem_settings.memory_cache_max_entries
+        self._retention_days = mem_settings.memory_retention_days
+        vector_db_path = Path(mem_settings.memory_vector_db_path)
+        if not vector_db_path.is_absolute():
             vector_db_path = self.workspace_root / vector_db_path
 
         # Setup collection structure using custom embedding provider
@@ -100,33 +108,47 @@ class ExperienceRetriever:
             "nakama_memory_resolutions", embedding_function=self.embedding_function  # type: ignore
         )
 
-    _cache: dict[str, ExperienceBundle] = {}
+    # Bounded LRU keyed by (workspace, goal): one workspace can never read another's cached bundle.
+    _cache: OrderedDict[tuple[str, str], ExperienceBundle] = OrderedDict()
 
     @classmethod
     def clear_cache(cls) -> None:
         """Wipes the global retrieval cache."""
         cls._cache.clear()
 
+    def _scope(self) -> Where:
+        return {"workspace_id": self.workspace_id}
+
+    def _scoped_count(self, collection: chromadb.Collection) -> int:
+        return len(collection.get(where=self._scope(), include=[])["ids"])
+
+    def _is_expired(self, timestamp: datetime) -> bool:
+        cutoff = retention_cutoff(self._retention_days)
+        return cutoff is not None and timestamp < cutoff
+
     def search_successes(self, query: str, limit: int = 5) -> list[SuccessfulTask]:
         """Queries successes by goal similarity and ranks by recency and frequency."""
-        if not query or self.collection_successes.count() == 0:
+        available = self._scoped_count(self.collection_successes) if query else 0
+        if available == 0:
             return []
 
         # Retrieve a slightly larger pool to rank
-        n_results = min(limit * 3, self.collection_successes.count())
-        results = self.collection_successes.query(query_texts=[query], n_results=n_results)
+        n_results = min(limit * 3, available)
+        results = self.collection_successes.query(
+            query_texts=[query], n_results=n_results, where=self._scope()
+        )
 
         if not results or "ids" not in results or not results["ids"] or not results["ids"][0]:
             return []
 
         # Get all successes from SQLite to calculate frequency
         try:
-            all_successes = self.store.get_successes()
+            all_successes = self.store.get_successes(self.workspace_id)
         except Exception as e:
             logger.warning(f"Retriever: Failed to fetch successes for frequency: {e}")
             all_successes = []
 
-        goal_freqs = {}
+        goal_freqs: dict[str, int] = {}
         for s in all_successes:
             g = s.goal.lower().strip()
             goal_freqs[g] = goal_freqs.get(g, 0) + getattr(s, "success_frequency", 0) + 1
@@ -134,8 +156,8 @@ class ExperienceRetriever:
 
         scored_tasks = []
         ids = results["ids"][0]
-        distances = results.get("distances", [[]])[0]
-        metadatas = results.get("metadatas", [[]])[0]
+        distances = (results.get("distances") or [[]])[0]
+        metadatas = (results.get("metadatas") or [[]])[0]
 
         for i in range(len(ids)):
             meta = metadatas[i]
@@ -143,15 +165,18 @@ class ExperienceRetriever:
 
             try:
                 task = SuccessfulTask(
-                    goal=meta["goal"],
-                    plan_summary=meta["plan_summary"],
-                    files_changed=json.loads(meta["files_changed"]),
-                    tools_used=json.loads(meta["tools_used"]),
-                    outcome=meta["outcome"],
-                    timestamp=datetime.fromisoformat(meta["timestamp"]),
+                    goal=str(meta["goal"]),
+                    plan_summary=str(meta["plan_summary"]),
+                    files_changed=json.loads(str(meta["files_changed"])),
+                    tools_used=json.loads(str(meta["tools_used"])),
+                    outcome=str(meta["outcome"]),
+                    timestamp=datetime.fromisoformat(str(meta["timestamp"])),
                 )
             except Exception as e:
                 logger.warning(f"Retriever: Failed to rebuild task from metadata: {e}")
+                continue
+
+            if self._is_expired(task.timestamp):
                 continue
 
             # 1. Semantic Similarity
@@ -174,22 +199,25 @@ class ExperienceRetriever:
 
     def search_failures(self, query: str, limit: int = 5) -> list[FailureRecord]:
         """Queries failures by goal similarity and ranks by recency and occurrence frequency."""
-        if not query or self.collection_failures.count() == 0:
+        available = self._scoped_count(self.collection_failures) if query else 0
+        if available == 0:
             return []
 
-        n_results = min(limit * 3, self.collection_failures.count())
-        results = self.collection_failures.query(query_texts=[query], n_results=n_results)
+        n_results = min(limit * 3, available)
+        results = self.collection_failures.query(
+            query_texts=[query], n_results=n_results, where=self._scope()
+        )
 
         if not results or "ids" not in results or not results["ids"] or not results["ids"][0]:
             return []
 
         try:
-            all_failures = self.store.get_failures()
+            all_failures = self.store.get_failures(self.workspace_id)
         except Exception as e:
             logger.warning(f"Retriever: Failed to fetch failures for frequency: {e}")
             all_failures = []
 
-        goal_freqs = {}
+        goal_freqs: dict[str, int] = {}
         for f in all_failures:
             g = f.goal.lower().strip()
             goal_freqs[g] = goal_freqs.get(g, 0) + getattr(f, "failure_frequency", 0) + 1
@@ -197,8 +225,8 @@ class ExperienceRetriever:
 
         scored_failures = []
         ids = results["ids"][0]
-        distances = results.get("distances", [[]])[0]
-        metadatas = results.get("metadatas", [[]])[0]
+        distances = (results.get("distances") or [[]])[0]
+        metadatas = (results.get("metadatas") or [[]])[0]
 
         for i in range(len(ids)):
             meta = metadatas[i]
@@ -206,15 +234,18 @@ class ExperienceRetriever:
 
             try:
                 failure = FailureRecord(
-                    goal=meta["goal"],
-                    attempted_actions=json.loads(meta["attempted_actions"]),
-                    failure_type=meta["failure_type"],
-                    failure_message=meta["failure_message"],
-                    resolution=meta["resolution"],
-                    timestamp=datetime.fromisoformat(meta["timestamp"]),
+                    goal=str(meta["goal"]),
+                    attempted_actions=json.loads(str(meta["attempted_actions"])),
+                    failure_type=str(meta["failure_type"]),
+                    failure_message=str(meta["failure_message"]),
+                    resolution=str(meta["resolution"]),
+                    timestamp=datetime.fromisoformat(str(meta["timestamp"])),
                 )
             except Exception as e:
                 logger.warning(f"Retriever: Failed to rebuild failure from metadata: {e}")
+                continue
+
+            if self._is_expired(failure.timestamp):
                 continue
 
             sim_score = 1.0 / (1.0 + dist)
@@ -243,8 +274,11 @@ class ExperienceRetriever:
         if not goal:
             return ExperienceBundle()
 
-        if goal in self.__class__._cache:
-            return self.__class__._cache[goal]
+        cache_key = (self.workspace_id, goal)
+        cache = self.__class__._cache
+        if cache_key in cache:
+            cache.move_to_end(cache_key)
+            return cache[cache_key]
 
         # 1. Fetch similar successes
         successes = self.search_successes(goal, limit=3)
@@ -253,14 +287,17 @@ class ExperienceRetriever:
         failures = self.search_failures(goal, limit=3)
 
         # 3. Fetch similar resolutions semantically matching the goal
-        resolutions = []
-        if self.collection_resolutions.count() > 0:
-            n_res = min(3, self.collection_resolutions.count())
-            res_results = self.collection_resolutions.query(query_texts=[goal], n_results=n_res)
+        resolutions: list[str] = []
+        res_available = self._scoped_count(self.collection_resolutions)
+        if res_available > 0:
+            n_res = min(3, res_available)
+            res_results = self.collection_resolutions.query(
+                query_texts=[goal], n_results=n_res, where=self._scope()
+            )
             if res_results and "metadatas" in res_results and res_results["metadatas"] and res_results["metadatas"][0]:
                 for meta in res_results["metadatas"][0]:
                     if "resolution" in meta:
-                        resolutions.append(meta["resolution"])
+                        resolutions.append(str(meta["resolution"]))
 
         # Also pull resolutions from matched failures if not already added
         for f in failures:
@@ -277,5 +314,7 @@ class ExperienceRetriever:
             user_preferences=preferences,
         )
 
-        self.__class__._cache[goal] = bundle
+        cache[cache_key] = bundle
+        while len(cache) > self._cache_max:
+            cache.popitem(last=False)
         return bundle

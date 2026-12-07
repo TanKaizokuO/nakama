@@ -1,19 +1,18 @@
 from __future__ import annotations
 
-import pytest
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
 from mcp.types import CallToolResult, TextContent
+
 from nakama_kun.mcp.abstractions import MCPServer, MCPServerStatus
 from nakama_kun.mcp.client import MCPClient
 from nakama_kun.mcp.registry import MCPRegistry
 from nakama_kun.mcp.tool import MCPTool
 from nakama_kun.tools import (
+    ToolDiscoveryService,
     ToolRegistry,
     ToolRouter,
-    ToolDiscoveryService,
-    BaseTool,
-    ToolResult,
     build_default_registry,
 )
 from nakama_kun.tools.adapters import MCPToolAdapter

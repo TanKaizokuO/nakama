@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import sqlite3
 from datetime import datetime
-from pathlib import Path
 
-from nakama_kun.memory.models import SuccessfulTask, FailureRecord, UserPreference
+from nakama_kun.memory.models import (
+    FailureRecord,
+    SuccessfulTask,
+    UserPreference,
+    record_id,
+)
 
 
 class MemoryStore:
@@ -20,19 +25,25 @@ class MemoryStore:
     def save_preference(self, preference: UserPreference) -> None:
         raise NotImplementedError
 
-    def get_successes(self) -> list[SuccessfulTask]:
+    def get_successes(self, workspace_id: str | None = None) -> list[SuccessfulTask]:
         raise NotImplementedError
 
-    def get_failures(self) -> list[FailureRecord]:
+    def get_failures(self, workspace_id: str | None = None) -> list[FailureRecord]:
+        raise NotImplementedError
+
+    def delete_successes(self, workspace_id: str, record_ids: set[str]) -> int:
+        raise NotImplementedError
+
+    def delete_failures(self, workspace_id: str, record_ids: set[str]) -> int:
         raise NotImplementedError
 
     def get_preferences(self) -> list[UserPreference]:
         raise NotImplementedError
 
-    def increment_success_frequency(self, goal: str) -> None:
+    def increment_success_frequency(self, goal: str, workspace_id: str | None = None) -> None:
         raise NotImplementedError
 
-    def increment_failure_frequency(self, goal: str) -> None:
+    def increment_failure_frequency(self, goal: str, workspace_id: str | None = None) -> None:
         raise NotImplementedError
 
     def update_preference_confidence(self, key: str, confidence: float) -> None:
@@ -75,7 +86,8 @@ class SQLiteMemoryStore(MemoryStore):
                     tools_used TEXT NOT NULL,
                     outcome TEXT NOT NULL,
                     timestamp TEXT NOT NULL,
-                    success_frequency INTEGER DEFAULT 0
+                    success_frequency INTEGER DEFAULT 0,
+                    workspace_id TEXT NOT NULL DEFAULT ''
                 )
                 """
             )
@@ -89,7 +101,8 @@ class SQLiteMemoryStore(MemoryStore):
                     failure_message TEXT NOT NULL,
                     resolution TEXT NOT NULL,
                     timestamp TEXT NOT NULL,
-                    failure_frequency INTEGER DEFAULT 0
+                    failure_frequency INTEGER DEFAULT 0,
+                    workspace_id TEXT NOT NULL DEFAULT ''
                 )
                 """
             )
@@ -106,15 +119,16 @@ class SQLiteMemoryStore(MemoryStore):
             )
 
             # Alter existing tables if columns don't exist
-            try:
+            with contextlib.suppress(sqlite3.OperationalError):
                 conn.execute("ALTER TABLE successful_tasks ADD COLUMN success_frequency INTEGER DEFAULT 0;")
-            except sqlite3.OperationalError:
-                pass
 
-            try:
+            with contextlib.suppress(sqlite3.OperationalError):
                 conn.execute("ALTER TABLE failure_records ADD COLUMN failure_frequency INTEGER DEFAULT 0;")
-            except sqlite3.OperationalError:
-                pass
+
+            # Legacy rows keep workspace_id '' and are never returned for a real workspace.
+            for table in ("successful_tasks", "failure_records"):
+                with contextlib.suppress(sqlite3.OperationalError):
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN workspace_id TEXT NOT NULL DEFAULT '';")
 
             conn.commit()
 
@@ -128,23 +142,37 @@ class SQLiteMemoryStore(MemoryStore):
         with self._connect() as conn:
             conn.execute(
                 """
-                INSERT INTO successful_tasks (goal, plan_summary, files_changed, tools_used, outcome, timestamp, success_frequency)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO successful_tasks (goal, plan_summary, files_changed, tools_used, outcome, timestamp, success_frequency, workspace_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (task.goal, task.plan_summary, files_json, tools_json, task.outcome, timestamp_str, task.success_frequency),
+                (
+                    task.goal,
+                    task.plan_summary,
+                    files_json,
+                    tools_json,
+                    task.outcome,
+                    timestamp_str,
+                    task.success_frequency,
+                    task.workspace_id,
+                ),
             )
             conn.commit()
 
-    def get_successes(self) -> list[SuccessfulTask]:
+    def get_successes(self, workspace_id: str | None = None) -> list[SuccessfulTask]:
+        query = (
+            "SELECT goal, plan_summary, files_changed, tools_used, outcome, timestamp, success_frequency, workspace_id "
+            "FROM successful_tasks"
+        )
+        params: tuple[str, ...] = ()
+        if workspace_id is not None:
+            query += " WHERE workspace_id = ?"
+            params = (workspace_id,)
         with self._connect() as conn:
-            cursor = conn.execute(
-                "SELECT goal, plan_summary, files_changed, tools_used, outcome, timestamp, success_frequency FROM successful_tasks ORDER BY timestamp DESC"
-            )
-            rows = cursor.fetchall()
+            rows = conn.execute(query + " ORDER BY timestamp DESC", params).fetchall()
 
         successes = []
         for r in rows:
-            freq = r["success_frequency"] if "success_frequency" in r.keys() else 0
+            freq = r["success_frequency"] if "success_frequency" in r.keys() else 0  # noqa: SIM118 - sqlite3.Row: `in` checks values, not keys
             successes.append(
                 SuccessfulTask(
                     goal=r["goal"],
@@ -154,17 +182,44 @@ class SQLiteMemoryStore(MemoryStore):
                     outcome=r["outcome"],
                     timestamp=datetime.fromisoformat(r["timestamp"]),
                     success_frequency=freq,
+                    workspace_id=r["workspace_id"],
                 )
             )
         return successes
 
-    def increment_success_frequency(self, goal: str) -> None:
+    def increment_success_frequency(self, goal: str, workspace_id: str | None = None) -> None:
+        sql = "UPDATE successful_tasks SET success_frequency = success_frequency + 1 WHERE LOWER(TRIM(goal)) = LOWER(TRIM(?))"
+        params: tuple[str, ...] = (goal,)
+        if workspace_id is not None:
+            sql += " AND workspace_id = ?"
+            params = (goal, workspace_id)
         with self._connect() as conn:
-            conn.execute(
-                "UPDATE successful_tasks SET success_frequency = success_frequency + 1 WHERE LOWER(TRIM(goal)) = LOWER(TRIM(?))",
-                (goal,),
-            )
+            conn.execute(sql, params)
             conn.commit()
+
+    def delete_successes(self, workspace_id: str, record_ids: set[str]) -> int:
+        return self._delete_by_record_id("successful_tasks", "success", workspace_id, record_ids)
+
+    def delete_failures(self, workspace_id: str, record_ids: set[str]) -> int:
+        return self._delete_by_record_id("failure_records", "failure", workspace_id, record_ids)
+
+    def _delete_by_record_id(self, table: str, kind: str, workspace_id: str, record_ids: set[str]) -> int:
+        """Delete rows of one workspace whose derived record ID is listed (the same IDs the vector store uses)."""
+        if not record_ids:
+            return 0
+        removed = 0
+        with self._connect() as conn:
+            rows = conn.execute(
+                f"SELECT id, goal, timestamp FROM {table} WHERE workspace_id = ?",  # noqa: S608 - fixed table names
+                (workspace_id,),
+            ).fetchall()
+            for r in rows:
+                rid = record_id(kind, workspace_id, r["goal"], datetime.fromisoformat(r["timestamp"]))
+                if rid in record_ids:
+                    conn.execute(f"DELETE FROM {table} WHERE id = ?", (r["id"],))  # noqa: S608
+                    removed += 1
+            conn.commit()
+        return removed
 
     # --- Failure Records persistence ---
 
@@ -175,8 +230,8 @@ class SQLiteMemoryStore(MemoryStore):
         with self._connect() as conn:
             conn.execute(
                 """
-                INSERT INTO failure_records (goal, attempted_actions, failure_type, failure_message, resolution, timestamp, failure_frequency)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO failure_records (goal, attempted_actions, failure_type, failure_message, resolution, timestamp, failure_frequency, workspace_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     failure.goal,
@@ -186,20 +241,26 @@ class SQLiteMemoryStore(MemoryStore):
                     failure.resolution,
                     timestamp_str,
                     failure.failure_frequency,
+                    failure.workspace_id,
                 ),
             )
             conn.commit()
 
-    def get_failures(self) -> list[FailureRecord]:
+    def get_failures(self, workspace_id: str | None = None) -> list[FailureRecord]:
+        query = (
+            "SELECT goal, attempted_actions, failure_type, failure_message, resolution, timestamp, failure_frequency, workspace_id "
+            "FROM failure_records"
+        )
+        params: tuple[str, ...] = ()
+        if workspace_id is not None:
+            query += " WHERE workspace_id = ?"
+            params = (workspace_id,)
         with self._connect() as conn:
-            cursor = conn.execute(
-                "SELECT goal, attempted_actions, failure_type, failure_message, resolution, timestamp, failure_frequency FROM failure_records ORDER BY timestamp DESC"
-            )
-            rows = cursor.fetchall()
+            rows = conn.execute(query + " ORDER BY timestamp DESC", params).fetchall()
 
         failures = []
         for r in rows:
-            freq = r["failure_frequency"] if "failure_frequency" in r.keys() else 0
+            freq = r["failure_frequency"] if "failure_frequency" in r.keys() else 0  # noqa: SIM118 - sqlite3.Row: `in` checks values, not keys
             failures.append(
                 FailureRecord(
                     goal=r["goal"],
@@ -209,16 +270,19 @@ class SQLiteMemoryStore(MemoryStore):
                     resolution=r["resolution"],
                     timestamp=datetime.fromisoformat(r["timestamp"]),
                     failure_frequency=freq,
+                    workspace_id=r["workspace_id"],
                 )
             )
         return failures
 
-    def increment_failure_frequency(self, goal: str) -> None:
+    def increment_failure_frequency(self, goal: str, workspace_id: str | None = None) -> None:
+        sql = "UPDATE failure_records SET failure_frequency = failure_frequency + 1 WHERE LOWER(TRIM(goal)) = LOWER(TRIM(?))"
+        params: tuple[str, ...] = (goal,)
+        if workspace_id is not None:
+            sql += " AND workspace_id = ?"
+            params = (goal, workspace_id)
         with self._connect() as conn:
-            conn.execute(
-                "UPDATE failure_records SET failure_frequency = failure_frequency + 1 WHERE LOWER(TRIM(goal)) = LOWER(TRIM(?))",
-                (goal,),
-            )
+            conn.execute(sql, params)
             conn.commit()
 
     # --- User Preferences persistence ---

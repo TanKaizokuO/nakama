@@ -13,6 +13,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The benchmark exports app sources from a pinned older commit.
+          fetch-depth: 0
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v3
@@ -20,15 +23,37 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies
-        run: uv sync --group dev
+        run: uv sync --locked --group dev
+
+      - name: Check tracked files for runtime output and oversized blobs
+        run: uv run --locked python scripts/check_repo_artifacts.py
 
       - name: Run tests
-        run: uv run pytest -q --ignore=tests/Test1 --ignore=tests/Test2
+        run: uv run --locked pytest -q --durations=20 --cov=src/nakama_kun
+
+      - name: Publish coverage baseline
+        if: ${{ !cancelled() }}
+        run: uv run --locked coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Offline benchmark (replay, no provider secrets)
+        run: |
+          uv run --locked python -m bench validate
+          uv run --locked python -m bench build-replay --check
+          uv run --locked python -m bench replay --revision 08cb770ac70607e452363c096115c75bd413c764 \
+            --out "$RUNNER_TEMP/bench-baseline" --check bench/results/08cb770/result.json
+          uv run --locked python -m bench replay --revision current --out "$RUNNER_TEMP/bench-current"
+
+      - name: Check for test residue
+        if: ${{ !cancelled() }}
+        run: |
+          status="$(git status --porcelain --untracked-files=all)"
+          if [[ -n "$status" ]]; then
+            printf '%s\n' "$status"
+            exit 1
+          fi
 
       - name: Ruff check
         run: uv run ruff check .
-        continue-on-error: true
 
       - name: Mypy
-        run: uv run mypy src
-        continue-on-error: true
+        run: uv run --locked mypy src bench

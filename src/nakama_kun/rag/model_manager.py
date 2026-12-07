@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import threading
 from typing import Any
+
 from loguru import logger
 
 _bgem3_model: Any | None = None
@@ -31,6 +32,7 @@ def load_bgem3_model() -> Any:
             logger.info("[RAG] Loading BGE-M3 model...")
             try:
                 import os
+
                 from nakama_kun.config.rag import RAGSettings
                 settings = RAGSettings()
                 if settings.hf_token and "HF_TOKEN" not in os.environ:
@@ -61,6 +63,7 @@ def load_reranker_model() -> Any:
             logger.info("[RAG] Loading BGE reranker...")
             try:
                 import os
+
                 from nakama_kun.config.rag import RAGSettings
                 settings = RAGSettings()
                 if settings.hf_token and "HF_TOKEN" not in os.environ:

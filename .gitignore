@@ -1,6 +1,7 @@
 # Secrets & credentials — NEVER commit these
 .env
 .env.*
+!.env.example
 *.key
 *.pem
 secrets/
@@ -34,6 +35,12 @@ pip-wheel-metadata/
 *.swo
 *~
 
+# Local agent and frontend tooling
+.omp/
+.claude/
+CLAUDE.md
+node_modules/
+
 # Testing & coverage
 .pytest_cache/
 .coverage
@@ -54,6 +61,8 @@ dmypy.json
 
 # Runtime databases
 *.db
+*.sqlite
+*.sqlite3
 
 # Nakama-kun workspace scanner cache
 .workspace/
@@ -61,9 +70,19 @@ dmypy.json
 # Nakama-kun vector store
 .nakama_rag/
 .nakama_memory_vectors/
+.rag/
 
-
+# Runtime telemetry, logs, caches, and generated reports written into the working
+# tree. scripts/check_repo_artifacts.py rejects any of these if they are tracked.
+nakama_telemetry.jsonl
 *.jsonl
-.omp/
-.claude/
-CLAUDE.md
+logs/
+.cache/
+/*_report*.md
+/*_report*.txt
+/*_full_text.txt
+
+# Benchmark: local replay runs are not committed; only the pinned baseline is.
+bench/results/*
+!bench/results/08cb770/
+!bench/results/08cb770/**

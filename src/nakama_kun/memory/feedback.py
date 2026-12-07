@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from loguru import logger
+
 from nakama_kun.memory.retriever import ExperienceBundle
 from nakama_kun.memory.sqlite_store import MemoryStore
 
@@ -8,13 +9,14 @@ from nakama_kun.memory.sqlite_store import MemoryStore
 class MemoryFeedbackService:
     """Updates memory usage statistics and preference confidence after task execution."""
 
-    def __init__(self, store: MemoryStore) -> None:
+    def __init__(self, store: MemoryStore, workspace_id: str | None = None) -> None:
         self.store = store
+        self.workspace_id = workspace_id
 
     def record_success_usage(self, goal: str) -> None:
         """Increments success_frequency for matching successes in SQLite."""
         try:
-            self.store.increment_success_frequency(goal)
+            self.store.increment_success_frequency(goal, self.workspace_id)
             logger.info(f"MemoryFeedbackService: Incremented success frequency for goal: {goal}")
         except Exception as e:
             logger.warning(f"MemoryFeedbackService: Failed to increment success frequency: {e}")
@@ -22,7 +24,7 @@ class MemoryFeedbackService:
     def record_failure_usage(self, goal: str) -> None:
         """Increments failure_frequency for matching failures in SQLite."""
         try:
-            self.store.increment_failure_frequency(goal)
+            self.store.increment_failure_frequency(goal, self.workspace_id)
             logger.info(f"MemoryFeedbackService: Incremented failure frequency for goal: {goal}")
         except Exception as e:
             logger.warning(f"MemoryFeedbackService: Failed to increment failure frequency: {e}")

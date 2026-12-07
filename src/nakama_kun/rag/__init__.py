@@ -5,10 +5,10 @@ import threading
 
 from nakama_kun.config.rag import RAGSettings
 from nakama_kun.rag.embeddings import (
+    BGEM3EmbeddingProvider,
     EmbeddingProvider,
     LocalEmbeddingProvider,
     OpenAIEmbeddingProvider,
-    BGEM3EmbeddingProvider,
 )
 from nakama_kun.rag.indexer import Indexer
 from nakama_kun.rag.retriever import Retriever

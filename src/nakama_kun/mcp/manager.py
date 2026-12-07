@@ -1,14 +1,16 @@
 from __future__ import annotations
 
+import asyncio
+import contextlib
 from typing import Any
 
 from loguru import logger
 
-from nakama_kun.config.mcp import MCPSettings
-from nakama_kun.mcp.client import MCPClient
-from nakama_kun.mcp.tool import MCPTool
+from nakama_kun.config.mcp import MCPServerConfig, MCPSettings
 from nakama_kun.mcp.abstractions import MCPServer, MCPServerStatus
+from nakama_kun.mcp.client import MCPClient
 from nakama_kun.mcp.registry import MCPRegistry
+from nakama_kun.mcp.tool import MCPTool
 
 
 class MCPManager:
@@ -32,6 +34,8 @@ class MCPManager:
         # Tracks tool-level skips (tool already in MCPRegistry, skipped in inner loop)
         self.duplicate_registration_prevented = 0
         self.conflicts_renamed = 0
+        # A server that does not finish the MCP handshake in this long is skipped.
+        self.connect_timeout_s = 30.0
 
     async def connect_all(self) -> None:
         """Connects to all configured MCP servers asynchronously.
@@ -51,55 +55,7 @@ class MCPManager:
                 if server:
                     self.duplicate_discovery_skips += len(server.tools)
                 continue
-
-            existing_server = self.registry.get_server(name)
-            if existing_server is not None:
-                logger.info("Reconnecting to MCP server '{}'...", name)
-                # Emit MCPReconnect telemetry
-                try:
-                    from nakama_kun.utils.telemetry import TelemetryCollector
-                    from nakama_kun.utils.telemetry_events import MCPReconnect
-                    TelemetryCollector.get_instance().mcp_reconnect_count += 1
-                    TelemetryCollector.get_instance().emit(MCPReconnect(
-                        server=name,
-                        attempt=TelemetryCollector.get_instance().mcp_reconnect_count,
-                        result="pending",
-                    ))
-                except Exception:
-                    pass
-            else:
-                logger.info("Discovered and connecting to MCP server '{}'...", name)
-
-            # 1. Register server in STARTING state
-            server = MCPServer(
-                name=name,
-                status=MCPServerStatus.STARTING,
-                capabilities={},
-                tools=[]
-            )
-            # Re-register if already exists
-            if self.registry.get_server(name) is not None:
-                self.registry.unregister_server(name)
-            self.registry.register_server(server)
-
-            client = MCPClient(
-                name=name,
-                command=cfg.command,
-                args=cfg.args,
-                env=cfg.env,
-            )
-            self.clients[name] = client
-            try:
-                await client.connect()
-                server.status = MCPServerStatus.CONNECTED
-                # Discover server tools
-                await self.discover_server_tools(name)
-            except Exception as e:
-                logger.error(f"Failed to start optional MCP server '{name}': {e}")
-                server.status = MCPServerStatus.ERROR
-                if name in self.clients:
-                    del self.clients[name]
-                continue
+            await self._connect_server(name, cfg)
 
         # Registry totals
         connected_servers = len([s for s in self.registry.list_servers() if s.status == MCPServerStatus.CONNECTED])
@@ -123,6 +79,90 @@ class MCPManager:
             ))
         except Exception:
             pass
+
+    async def _connect_server(self, name: str, cfg: MCPServerConfig) -> bool:
+        """Start one configured server, register it and discover its tools.
+
+        Replaces any earlier client and registry entry for *name*; the earlier
+        client is disconnected first so its subprocess cannot be orphaned.
+        """
+        previous = self.clients.pop(name, None)
+        if previous is not None:
+            with contextlib.suppress(Exception):
+                await previous.disconnect()
+
+        existing_server = self.registry.get_server(name)
+        if existing_server is not None:
+            logger.info("Reconnecting to MCP server '{}'...", name)
+            self._emit_reconnect(name)
+            self.registry.unregister_server(name)
+        else:
+            logger.info("Discovered and connecting to MCP server '{}'...", name)
+
+        # 1. Register server in STARTING state
+        server = MCPServer(
+            name=name,
+            status=MCPServerStatus.STARTING,
+            capabilities={},
+            tools=[]
+        )
+        self.registry.register_server(server)
+
+        client = MCPClient(
+            name=name,
+            command=cfg.command,
+            args=cfg.args,
+            env=cfg.env,
+        )
+        self.clients[name] = client
+        try:
+            await asyncio.wait_for(client.connect(), timeout=self.connect_timeout_s)
+            server.status = MCPServerStatus.CONNECTED
+            # Discover server tools
+            await self.discover_server_tools(name)
+        except Exception as e:
+            logger.error(f"Failed to start optional MCP server '{name}': {e!r}")
+            server.status = MCPServerStatus.ERROR
+            self.clients.pop(name, None)
+            return False
+        except BaseException:
+            # Cancelled mid-start: the client already stopped its subprocess.
+            server.status = MCPServerStatus.ERROR
+            self.clients.pop(name, None)
+            raise
+        return True
+
+    def _emit_reconnect(self, name: str) -> None:
+        """Emit one MCPReconnect event; the collector owns the counter."""
+        try:
+            from nakama_kun.utils.telemetry import TelemetryCollector
+            from nakama_kun.utils.telemetry_events import MCPReconnect
+
+            collector = TelemetryCollector.get_instance()
+            collector.emit(MCPReconnect(
+                server=name,
+                attempt=collector.mcp_reconnect_count + 1,
+                result="pending",
+            ))
+        except Exception:
+            pass
+
+    async def reconnect(self, name: str) -> bool:
+        """Drop and restart one configured server, e.g. after its process died.
+
+        Returns False if the server is not configured or fails to start again.
+        The old process is stopped, its tools are unregistered and the new
+        session's tools are discovered, so no stale duplicates remain.
+        """
+        cfg = self.settings.load_servers(self.workspace_root).get(name)
+        if cfg is None:
+            logger.warning("Cannot reconnect '{}': not configured.", name)
+            return False
+        self._tools_loaded.discard(name)
+        old = self.registry.get_server(name)
+        if old is not None:
+            old.tools = []
+        return await self._connect_server(name, cfg)
 
     async def discover_server_tools(self, name: str) -> None:
         """Discover and register tools for a specific connected server if not already loaded."""
@@ -150,10 +190,12 @@ class MCPManager:
         # Retrieve capabilities
         caps: dict[str, Any] = {}
         session = getattr(client, "session", None)
-        if session is not None and hasattr(session, "initialize_result") and session.initialize_result:
-            init_res = session.initialize_result
-            if hasattr(init_res, "capabilities"):
-                caps = getattr(init_res.capabilities, "model_dump", lambda: {})() or {}
+        # The SDK session does not keep the initialize result; the client does.
+        init_res = getattr(session, "initialize_result", None) or getattr(
+            client, "initialize_result", None
+        )
+        if init_res is not None and hasattr(init_res, "capabilities"):
+            caps = getattr(init_res.capabilities, "model_dump", lambda: {})() or {}
         server.capabilities = caps
 
         try:
@@ -177,10 +219,10 @@ class MCPManager:
             for loaded_name in self._tools_loaded:
                 s = self.registry.get_server(loaded_name)
                 if s:
-                    for t in s.tools:
-                        seen_names.add(t.name)
+                    for registered_tool in s.tools:
+                        seen_names.add(registered_tool.name)
 
-            mcp_tools = []
+            mcp_tools: list[MCPTool] = []
             for t in tools:
                 orig_name = t.name
                 target_name = orig_name

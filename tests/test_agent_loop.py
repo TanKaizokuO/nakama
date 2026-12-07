@@ -14,6 +14,7 @@ Covers:
 from __future__ import annotations
 
 import asyncio
+import os
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -75,12 +76,33 @@ def _build_agent_mode(chat_service: Any, registry: ToolRegistry | None = None) -
         registry = ToolRegistry()
         registry.register(_EchoTool())
 
-    return AgentMode(chat_service=chat_service, tool_registry=registry)
+    # AgentMode defaults to the process cwd; pin it to the per-test workspace so
+    # telemetry and safety state never land in the repository.
+    return AgentMode(
+        chat_service=chat_service,
+        tool_registry=registry,
+        workspace_root=os.environ["WORKSPACE_ROOT"],
+    )
 
 
 # ---------------------------------------------------------------------------
 # _agent_loop tests (call the async method directly)
 # ---------------------------------------------------------------------------
+
+
+def _completed_snapshot(state: Any, workspace_root: Any = None) -> Any:
+    from nakama_kun.orchestration.evidence import EvidenceSnapshot
+
+    return EvidenceSnapshot(
+        task_type="code_modification",
+        modifying=True,
+        outcome="completed",
+        reasons=(),
+        artifacts=(),
+        validations=(),
+        validation_required_because=None,
+        successful_tool_outputs=0,
+    )
 
 
 class TestAgentLoop:
@@ -89,7 +111,12 @@ class TestAgentLoop:
     @pytest.fixture(autouse=True)
     def mock_agents(self) -> Any:
         from unittest.mock import patch
-        from nakama_kun.agents.models import RetrievalPackage, TestExecutionReport, SecurityReport
+
+        from nakama_kun.agents.models import (
+            RetrievalPackage,
+            SecurityReport,
+            TestExecutionReport,
+        )
         
         async def mock_retriever_execute(state: dict[str, Any]) -> dict[str, Any]:
             pkg = RetrievalPackage(
@@ -161,7 +188,11 @@ class TestAgentLoop:
              patch("nakama_kun.agents.test_agent.TestAgent.execute", side_effect=mock_test_agent_execute), \
              patch("nakama_kun.agents.security.SecurityAgent.execute", side_effect=mock_security_agent_execute), \
              patch("nakama_kun.agents.verifier.VerifierAgent.execute", side_effect=mock_verifier_execute), \
-             patch("nakama_kun.rag.get_retriever", return_value=None):
+             patch("nakama_kun.rag.get_retriever", return_value=None), \
+             patch("nakama_kun.agents.reviewer.build_evidence_snapshot", side_effect=_completed_snapshot):
+            # These tests cover loop mechanics with a non-writing echo tool. The
+            # evidence gate (covered in test_verification/test_reporting_grounding)
+            # would otherwise send the reviewer back for revisions on every run.
             yield
 
     def _make_chat_service(self, responses: list[AIResponse]) -> Any:
@@ -191,7 +222,7 @@ class TestAgentLoop:
                 return _make_ai_response(
                     content='[APPROVED] ```json\n{"approved": true, "feedback": null, "route_to": null, "bugs": [], "risks": []}\n```'
                 )
-            elif "synthesize" in prompt_lower or "synthesize" in content_lower:
+            elif "commentary" in prompt_lower or "synthesize" in prompt_lower:
                 final_content = "Direct answer."
                 if responses:
                     for r in reversed(responses):
@@ -216,7 +247,8 @@ class TestAgentLoop:
             agent._agent_loop("Perform a task", history, [])
         )
 
-        assert result == "Direct answer."
+        # The report leads with evidence facts; the model text is the trailing commentary.
+        assert result.endswith("Direct answer.")
         chat_service.chat_with_tools.assert_called_once()
 
     def test_tool_call_then_stop(self) -> None:
@@ -234,7 +266,8 @@ class TestAgentLoop:
             agent._agent_loop("Use the echo tool", history, [])
         )
 
-        assert result == "Final answer after tool."
+        # The report leads with evidence facts; the model text is the trailing commentary.
+        assert result.endswith("Final answer after tool.")
         assert chat_service.chat_with_tools.call_count == 2
 
         # The second call should include a role="tool" message in its messages arg
@@ -259,7 +292,8 @@ class TestAgentLoop:
             agent._agent_loop("Use both", history, [])
         )
 
-        assert result == "Got both."
+        # The report leads with evidence facts; the model text is the trailing commentary.
+        assert result.endswith("Got both.")
         second_call_messages: list[Message] = chat_service.chat_with_tools.call_args_list[1][0][0]
         tool_messages = [m for m in second_call_messages if m.role == "tool"]
         assert len(tool_messages) == 2
@@ -285,7 +319,8 @@ class TestAgentLoop:
             agent._agent_loop("Loop forever", history, [])
         )
 
-        assert result == "Final forced answer."
+        # The report leads with evidence facts; the model text is the trailing commentary.
+        assert result.endswith("Final forced answer.")
         # max_iter tool-call rounds
         assert chat_service.chat_with_tools.call_count == max_iter
 
@@ -317,7 +352,8 @@ class TestAgentLoop:
         )
 
         # Should not raise; should propagate an error message to the LLM and finish
-        assert result == "Handled the error."
+        # The report leads with evidence facts; the model text is the trailing commentary.
+        assert result.endswith("Handled the error.")
 
 
 # ---------------------------------------------------------------------------

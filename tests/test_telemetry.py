@@ -1,26 +1,39 @@
-import os
-import time
-from unittest.mock import MagicMock
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from nakama_kun.telemetry.event_bus import TelemetryEventBus
+from nakama_kun.telemetry.events import TelemetryEvent
 from nakama_kun.utils.telemetry import TelemetryCollector
 
 
-def test_telemetry_collector_initialization():
+@pytest.fixture
+def collector(tmp_path: Path) -> TelemetryCollector:
+    """Collector singleton bound to an empty temporary workspace, never the process cwd."""
+    instance = TelemetryCollector.get_instance()
+    instance.reset(thread_id="test-thread-123", workspace_root=str(tmp_path))
+    return instance
+
+
+def test_telemetry_collector_initialization(tmp_path: Path) -> None:
+    (tmp_path / "main.py").write_text("x = 1\n", encoding="utf-8")
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "util.py").write_text("", encoding="utf-8")
     collector = TelemetryCollector.get_instance()
-    collector.reset(thread_id="test-thread-123", workspace_root=os.getcwd())
+    collector.reset(thread_id="test-thread-123", workspace_root=str(tmp_path))
     
     assert collector.thread_id == "test-thread-123"
     assert collector.active_node == "N/A"
     assert collector.local_process == "Idle"
-    assert collector.total_files > 0
+    assert collector.workspace_root == str(tmp_path)
+    assert collector.total_files == 2
     assert len(collector.files_touched) == 0
     assert len(collector.files_targeted) == 0
     assert len(collector.files_modified) == 0
 
 
-def test_node_lifecycle_and_unicode_track():
-    collector = TelemetryCollector.get_instance()
-    collector.reset(thread_id="test-thread-123")
-    
+def test_node_lifecycle_and_unicode_track(collector: TelemetryCollector) -> None:
     collector.mark_node_running("supervisor_agent_node")
     assert collector.active_node == "supervisor_agent_node"
     assert collector.dag_states["supervisor_agent_node"] == "RUNNING"
@@ -44,10 +57,7 @@ def test_node_lifecycle_and_unicode_track():
     assert "[○] verifier_agent_node" in track2
 
 
-def test_loguru_parsing_llm_metrics():
-    collector = TelemetryCollector.get_instance()
-    collector.reset(thread_id="test-thread-123")
-    
+def test_loguru_parsing_llm_metrics(collector: TelemetryCollector) -> None:
     log_line = "Chat request successful. Model: openrouter/google/gemini-2.5-flash | Latency: 1.45s | Tokens: 850 (Prompt: 600, Completion: 250)"
     collector.parse_log(log_line)
     
@@ -57,10 +67,7 @@ def test_loguru_parsing_llm_metrics():
     assert collector.total_tokens == 850
 
 
-def test_loguru_parsing_rag_metrics():
-    collector = TelemetryCollector.get_instance()
-    collector.reset(thread_id="test-thread-123")
-    
+def test_loguru_parsing_rag_metrics(collector: TelemetryCollector) -> None:
     log_line = "RAG Retrieval Turn Stats: query='how does workflow work?', latency=245.50ms, raw_matches=30, final_matches=8"
     collector.parse_log(log_line)
     
@@ -71,10 +78,7 @@ def test_loguru_parsing_rag_metrics():
     assert round(collector.rag_compression_ratio, 1) == 26.7
 
 
-def test_filesystem_tool_aggregation():
-    collector = TelemetryCollector.get_instance()
-    collector.reset(thread_id="test-thread-123")
-    
+def test_filesystem_tool_aggregation(collector: TelemetryCollector) -> None:
     # Simulate a sequence of filesystem operations
     collector.record_tool_call(name="read_file", args={"path": "src/main.py"}, path="src/main.py", success=True)
     collector.record_tool_call(name="view_file", args={"path": "src/utils.py"}, path="src/utils.py", success=True)
@@ -100,28 +104,36 @@ def test_filesystem_tool_aggregation():
 
 
 def test_telemetry_event_bus():
-    from nakama_kun.telemetry.events import TelemetryEvent
-    from nakama_kun.telemetry.event_bus import telemetry_bus
-    from datetime import datetime
+    bus = TelemetryEventBus()
 
     events_received = []
 
     def subscriber(event):
         events_received.append(event)
 
-    telemetry_bus.subscribe(subscriber)
+    bus.subscribe(subscriber)
 
     test_event = TelemetryEvent(
         category="rag",
         title="RAG Retrieval",
         content="Retrieval completed",
         metadata={"total_latency_ms": 100},
-        timestamp=datetime.utcnow()
+        timestamp=datetime.now(UTC)
     )
 
-    telemetry_bus.publish(test_event)
+    bus.publish(test_event)
 
     assert len(events_received) == 1
     assert events_received[0].category == "rag"
     assert events_received[0].title == "RAG Retrieval"
     assert events_received[0].metadata["total_latency_ms"] == 100
+
+
+@pytest.mark.filterwarnings("error::DeprecationWarning")
+def test_telemetry_event_timestamp_defaults_to_aware_utc() -> None:
+    before = datetime.now(UTC)
+    event = TelemetryEvent(category="rag", title="RAG Retrieval", content="Retrieval completed")
+    after = datetime.now(UTC)
+
+    assert event.timestamp.utcoffset() == timedelta(0)
+    assert before <= event.timestamp <= after

@@ -2,52 +2,86 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from functools import wraps
+from pathlib import Path
 from typing import Any
 
 from loguru import logger
 from telegram import Update
 from telegram.ext import ContextTypes
 
-from nakama_kun.config.telegram import TelegramSettings
+from nakama_kun.config.telegram import TelegramSettings, is_request_authorized
+
+AUTHORIZED_MARKER = "__nakama_authorized__"
+"""Attribute set on every callback wrapped by :func:`authorized_only`.
+
+Registration tests use it to prove that no Telegram route is left unguarded.
+"""
+
+DENIAL_TEXT = "⚠️ Access Denied: This bot is private."
+
+
+def _denial_reason(settings: TelegramSettings, chat_id: int | None, user_id: int | None) -> str:
+    """Return a short, content-free reason for a denied update (for logs only)."""
+    if chat_id is None:
+        return "missing chat"
+    if user_id is None:
+        return "missing sender"
+    if chat_id not in settings.telegram_allowed_chat_ids:
+        return "chat not allowlisted"
+    return "sender not allowlisted"
 
 
 def authorized_only(
     func: Callable[[Update, ContextTypes.DEFAULT_TYPE], Any]
 ) -> Callable[[Update, ContextTypes.DEFAULT_TYPE], Any]:
-    """Decorator to verify the sender is within the authorized whitelisted chat IDs."""
+    """Run ``func`` only if both the chat and the sender are allowlisted.
+
+    This is the single authorization guard for every Telegram route (commands,
+    plain messages and callback queries). It fails closed: missing identity,
+    empty allowlists, or unreadable configuration all deny. Denials are logged
+    with a reason and the update id only; message content, usernames and raw
+    IDs are never logged.
+    """
 
     @wraps(func)
     async def wrapper(
         update: Update, context: ContextTypes.DEFAULT_TYPE, *args: Any, **kwargs: Any
     ) -> Any:
         chat = update.effective_chat
-        if not chat:
-            logger.warning("Incoming Telegram update has no effective chat.")
-            return
+        user = update.effective_user
+        chat_id = chat.id if chat else None
+        user_id = user.id if user else None
 
-        chat_id = chat.id
-        settings = TelegramSettings()
-
-        if chat_id not in settings.telegram_allowed_chat_ids:
-            logger.warning(
-                f"Unauthorized access blocked: Chat ID={chat_id}, User={update.effective_user.username if update.effective_user else 'unknown'}"
+        try:
+            settings = TelegramSettings()
+        except Exception as exc:
+            logger.error(
+                "Telegram authorization config is invalid; denying update "
+                f"{update.update_id} ({type(exc).__name__})."
             )
-            try:
-                await context.bot.send_message(
-                    chat_id=chat_id,
-                    text="⚠️ Access Denied: This bot is private and configured for authorized chats only.",
-                )
-            except Exception as e:
-                logger.error(f"Failed to send denial message to chat {chat_id}: {e}")
-            return
+            return None
 
-        logger.info(
-            f"Authorized update received: Chat ID={chat_id}, "
-            f"User={update.effective_user.username if update.effective_user else 'unknown'}, "
-            f"Content={update.message.text if update.message else 'non-text'}"
-        )
+        if not is_request_authorized(settings, chat_id, user_id):
+            logger.warning(
+                f"Telegram update {update.update_id} denied: "
+                f"{_denial_reason(settings, chat_id, user_id)}."
+            )
+            if update.callback_query is not None:
+                try:
+                    await update.callback_query.answer(DENIAL_TEXT)
+                except Exception as e:
+                    logger.error(f"Failed to answer denied callback query: {type(e).__name__}")
+            elif chat_id is not None:
+                try:
+                    await context.bot.send_message(chat_id=chat_id, text=DENIAL_TEXT)
+                except Exception as e:
+                    logger.error(f"Failed to send denial message: {type(e).__name__}")
+            return None
+
+        logger.info(f"Telegram update {update.update_id} authorized.")
         return await func(update, context, *args, **kwargs)
 
+    setattr(wrapper, AUTHORIZED_MARKER, True)
     return wrapper
 
 
@@ -193,20 +227,19 @@ async def _run_ask_logic(
             )
         except Exception as exc:
             logger.error(f"Error in ask logic: {exc}")
-            raise exc
-        try:
-            await context.bot.edit_message_text(
-                chat_id=chat_id,
-                message_id=status_msg.message_id,
-                text=f"❌ *Error*: {exc}",
-                parse_mode="Markdown",
-            )
-        except Exception:
-            await context.bot.edit_message_text(
-                chat_id=chat_id,
-                message_id=status_msg.message_id,
-                text=f"❌ Error: {exc}",
-            )
+            try:
+                await context.bot.edit_message_text(
+                    chat_id=chat_id,
+                    message_id=status_msg.message_id,
+                    text=f"❌ *Error*: {exc}",
+                    parse_mode="Markdown",
+                )
+            except Exception:
+                await context.bot.edit_message_text(
+                    chat_id=chat_id,
+                    message_id=status_msg.message_id,
+                    text=f"❌ Error: {exc}",
+                )
 
 
 @authorized_only
@@ -282,20 +315,19 @@ async def plan_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             )
         except Exception as exc:
             logger.error(f"Error in plan logic: {exc}")
-            raise exc
-        try:
-            await context.bot.edit_message_text(
-                chat_id=chat_id,
-                message_id=status_msg.message_id,
-                text=f"❌ *Error*: {exc}",
-                parse_mode="Markdown",
-            )
-        except Exception:
-            await context.bot.edit_message_text(
-                chat_id=chat_id,
-                message_id=status_msg.message_id,
-                text=f"❌ Error: {exc}",
-            )
+            try:
+                await context.bot.edit_message_text(
+                    chat_id=chat_id,
+                    message_id=status_msg.message_id,
+                    text=f"❌ *Error*: {exc}",
+                    parse_mode="Markdown",
+                )
+            except Exception:
+                await context.bot.edit_message_text(
+                    chat_id=chat_id,
+                    message_id=status_msg.message_id,
+                    text=f"❌ Error: {exc}",
+                )
 
 
 def format_plan_as_markdown(plan: Any) -> str:
@@ -347,6 +379,9 @@ async def agent_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         return
 
     chat_id = update.effective_chat.id
+    user_id = update.effective_user.id if update.effective_user else None
+    if user_id is None:
+        return
 
     if not context.args:
         await context.bot.send_message(
@@ -376,8 +411,13 @@ async def agent_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
             provider = OpenRouterProvider(ai_settings)
             chat_service = ChatService(provider)
 
-            from nakama_kun.safety.models import AutoApprovalProvider
-            agent = AgentMode(chat_service, approval_provider=AutoApprovalProvider(approve=True))
+            from nakama_kun.telegram.approval import TelegramApprovalProvider
+
+            # Every file write is shown to the requesting user for approval.
+            approver = TelegramApprovalProvider(
+                context.bot, chat_id, user_id, workspace=Path.cwd()
+            )
+            agent = AgentMode(chat_service, approval_provider=approver)
 
             tool_schemas = agent._registry.all_schemas()
 

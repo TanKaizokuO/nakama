@@ -1,21 +1,21 @@
 from __future__ import annotations
 
+from unittest.mock import AsyncMock, MagicMock
+
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch
 
 from nakama_kun.agents.planner import PlannerAgent
 from nakama_kun.mcp.abstractions import MCPServer, MCPServerStatus
 from nakama_kun.mcp.client import MCPClient
 from nakama_kun.mcp.registry import MCPRegistry
+from nakama_kun.mcp.safety import MCPSafetyControls
+from nakama_kun.mcp.telemetry import MCPTelemetry
 from nakama_kun.mcp.tool import MCPTool
 from nakama_kun.tools import (
     ToolRegistry,
     build_default_registry,
-    ToolResult,
 )
 from nakama_kun.tools.selection import ToolSelectionLayer
-from nakama_kun.mcp.safety import MCPSafetyControls
-from nakama_kun.mcp.telemetry import MCPTelemetry
 
 
 @pytest.fixture(autouse=True)
@@ -153,7 +153,7 @@ async def test_telemetry_tracking() -> None:
     assert len(telemetry.metrics) == 0
 
     # Execute successfully
-    res = await mcp_tool.execute()
+    await mcp_tool.execute()
     assert len(telemetry.metrics) == 1
     metric = telemetry.metrics[0]
     assert metric.server == "github"

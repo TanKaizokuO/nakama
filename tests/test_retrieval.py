@@ -1,13 +1,17 @@
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 
+from nakama_kun.rag.retriever import (
+    BGEReranker,
+    ContextAssembler,
+    RetrievalResult,
+    Retriever,
+)
 from nakama_kun.rag.vector_store import DocumentChunk, VectorStore
-from nakama_kun.rag.retriever import Retriever, RetrievalResult, BGEReranker, ContextAssembler
 
 
 @pytest.fixture

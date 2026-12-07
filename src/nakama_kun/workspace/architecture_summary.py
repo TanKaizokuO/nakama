@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import contextlib
 from pathlib import Path
+
 import networkx as nx
 
 from nakama_kun.workspace.models import ProjectSnapshot, Symbol
@@ -65,12 +67,11 @@ class ArchitectureSummaryBuilder:
                 sym.file.startswith("src/nakama_kun/tools/")
                 and sym.type in ("class", "function")
                 and sym.parent is None
+            ) and not any(
+                x in sym.file
+                for x in ("router", "registry", "interfaces", "exceptions", "safety")
             ):
-                if not any(
-                    x in sym.file
-                    for x in ("router", "registry", "interfaces", "exceptions", "safety")
-                ):
-                    tools_list.append(f"- `{sym.name}` (defined in `{sym.file}`)")
+                tools_list.append(f"- `{sym.name}` (defined in `{sym.file}`)")
 
         # Deduplicate and sort
         tools_list = sorted(list(set(tools_list)))
@@ -111,9 +112,7 @@ class ArchitectureSummaryBuilder:
         # Write to cache
         cache_path = self.workspace_root / ".workspace" / "architecture_summary.md"
         cache_path.parent.mkdir(exist_ok=True)
-        try:
+        with contextlib.suppress(Exception):
             cache_path.write_text(summary_md, encoding="utf-8")
-        except Exception:
-            pass
 
         return summary_md

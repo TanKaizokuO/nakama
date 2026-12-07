@@ -2,14 +2,13 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 
-import pytest
-
-from nakama_kun.workspace.models import ProjectSnapshot, GitInfo, TestInfo as WorkspaceTestInfo
+from nakama_kun.workspace.context import WorkspaceContextBuilder
+from nakama_kun.workspace.models import GitInfo, ProjectSnapshot
+from nakama_kun.workspace.models import TestInfo as WorkspaceTestInfo
 from nakama_kun.workspace.scanner_service import WorkspaceScanner
 from nakama_kun.workspace.summary_builder import WorkspaceSummaryBuilder
-from nakama_kun.workspace.context import WorkspaceContextBuilder
 
 
 def test_workspace_scanner_scans_and_writes_cache(tmp_path: Path) -> None:

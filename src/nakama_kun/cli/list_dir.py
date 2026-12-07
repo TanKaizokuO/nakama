@@ -1,6 +1,6 @@
 from pathlib import Path
+
 import typer
-from typing import Optional
 
 
 def list_directory(path: Path = typer.Argument(..., help="Path to the directory to list")) -> None:

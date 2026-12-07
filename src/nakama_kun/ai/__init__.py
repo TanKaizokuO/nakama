@@ -1,19 +1,18 @@
+import contextlib
 import os
 
 from loguru import logger
 
-# Configure loguru to write to logs/nakama_kun.log
-log_dir = "logs"
+# Keep the default log beside the caller's workspace unless a directory is set.
+log_dir = os.environ.get("NAKAMA_LOG_DIR") or "logs"
 os.makedirs(log_dir, exist_ok=True)
 log_file = os.path.join(log_dir, "nakama_kun.log")
 
 # Setup logger configuration
-try:
+with contextlib.suppress(Exception):
     logger.remove(0)
-except Exception:
-    pass
 
-logger.add(
+_log_sink_id = logger.add(
     log_file,
     rotation="10 MB",
     retention="1 month",

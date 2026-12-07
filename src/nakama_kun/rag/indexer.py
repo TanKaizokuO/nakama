@@ -1,14 +1,21 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 import re
-import math
+import sqlite3
+from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
-from datetime import datetime, UTC
+from typing import Any
+
 from loguru import logger
 
-from nakama_kun.rag.vector_store import DocumentChunk, IndexedDocument, VectorStore, ChromaVectorStore
+from nakama_kun.rag.vector_store import (
+    ChromaVectorStore,
+    DocumentChunk,
+    IndexedDocument,
+    VectorStore,
+)
 from nakama_kun.workspace.analyzer import WorkspaceAnalyzer
 from nakama_kun.workspace.scanner import DirectoryScanner
 
@@ -92,7 +99,8 @@ class IndexMetadataManager:
         if not self.path.exists():
             return {}
         try:
-            return json.loads(self.path.read_text(encoding="utf-8"))
+            data: dict[str, Any] = json.loads(self.path.read_text(encoding="utf-8"))
+            return data
         except Exception:
             return {}
 
@@ -106,7 +114,7 @@ class IndexMetadataManager:
 
 def fetch_memory_sources(db_path: Path) -> list[dict[str, Any]]:
     """Fetch virtual memory records from nakama_memory.db sqlite tables."""
-    sources = []
+    sources: list[dict[str, Any]] = []
     if not db_path.exists():
         return sources
 
@@ -199,8 +207,8 @@ def chunk_text(
     content: str,
     source_path: str,
     source_type: str,
-    symbol_extractor: callable = None,
-    metadata_base: dict = None
+    symbol_extractor: Callable[[list[str], str], list[str]] | None = None,
+    metadata_base: dict[str, Any] | None = None,
 ) -> list[DocumentChunk]:
     """Split text content into chunks of 800-1200 characters with 100-200 characters overlap.
 
@@ -212,7 +220,7 @@ def chunk_text(
     chunks = []
     lines = content.splitlines()
 
-    current_chunk_lines = []
+    current_chunk_lines: list[str] = []
     current_chunk_len = 0
     start_line = 1
     last_section_title = ""
@@ -227,12 +235,11 @@ def chunk_text(
         # Track Markdown sections
         is_heading = False
         heading_title = ""
-        if source_type in ("markdown", "readme", "architectural_summary"):
-            if line.startswith("#"):
-                match = re.match(r"^#+\s+(.+)$", line)
-                if match:
-                    is_heading = True
-                    heading_title = match.group(1).strip()
+        if source_type in ("markdown", "readme", "architectural_summary") and line.startswith("#"):
+            match = re.match(r"^#+\s+(.+)$", line)
+            if match:
+                is_heading = True
+                heading_title = match.group(1).strip()
 
         # If it is a heading, and we already have some content, split before the heading
         if is_heading and current_chunk_len > 0:

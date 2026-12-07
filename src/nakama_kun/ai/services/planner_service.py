@@ -68,7 +68,10 @@ class PlannerService:
         # Emit PlannerCompleted telemetry
         try:
             from nakama_kun.utils.telemetry import TelemetryCollector
-            from nakama_kun.utils.telemetry_events import PlannerCompleted, PlannerStarted
+            from nakama_kun.utils.telemetry_events import (
+                PlannerCompleted,
+                PlannerStarted,
+            )
             planner_latency_ms = (time.perf_counter() - planner_start) * 1000.0
 
             # Extract plan details for PlannerStarted enrichment

@@ -31,7 +31,6 @@ from nakama_kun.orchestration.task_classifier import TaskType
 from nakama_kun.tools import ToolRegistry, ToolResult, ToolRouter
 from nakama_kun.tools.interfaces import BaseTool
 
-
 # ---------------------------------------------------------------------------
 # Test helpers
 # ---------------------------------------------------------------------------
@@ -109,7 +108,7 @@ class TestDirectoryListing:
     """Goal satisfied when requested directory contents are obtained."""
 
     def test_list_files_tool_success(self) -> None:
-        tr = _tr("list_files", True, "file_a.py\nfile_b.py")
+        tr = _tr("list_files", True, "file_a.py\nfile_b.py", {"path": "/tmp/test"})
         result = check_goal_satisfaction(
             task="List contents of /tmp/test",
             task_type=TaskType.RETRIEVAL,
@@ -117,7 +116,7 @@ class TestDirectoryListing:
         )
         assert result.goal_satisfied is True
         assert result.confidence == 1.0
-        assert "list_files" in result.explanation
+        assert "list:/tmp/test" in result.explanation
 
     def test_run_command_ls_success(self) -> None:
         tr = _run_cmd_tr("ls /tmp/test", "anime.mkv\nREADME.md")
@@ -132,16 +131,26 @@ class TestDirectoryListing:
     def test_run_command_find_success(self) -> None:
         tr = _run_cmd_tr("find /src -name '*.py'", "/src/main.py\n/src/utils.py")
         result = check_goal_satisfaction(
-            task="List all Python files",
+            task="List all Python files in /src",
             task_type=TaskType.RETRIEVAL,
             tool_outputs=[tr],
         )
         assert result.goal_satisfied is True
 
+    def test_untargeted_listing_does_not_short_circuit(self) -> None:
+        """No concrete target: a nonempty listing alone is not proof."""
+        tr = _run_cmd_tr("find /src -name '*.py'", "/src/main.py\n/src/utils.py")
+        result = check_goal_satisfaction(
+            task="List all Python files",
+            task_type=TaskType.RETRIEVAL,
+            tool_outputs=[tr],
+        )
+        assert result.goal_satisfied is False
+
     def test_run_command_dir_success(self) -> None:
         tr = _run_cmd_tr("dir /tmp", "Volume in drive C")
         result = check_goal_satisfaction(
-            task="Show directory",
+            task="Show the /tmp directory",
             task_type=TaskType.RETRIEVAL,
             tool_outputs=[tr],
         )
@@ -150,7 +159,7 @@ class TestDirectoryListing:
     def test_listing_from_evidence_store(self) -> None:
         store = _make_evidence_store(cmd="ls /home/user", cmd_output="docs\nREADME.md")
         result = check_goal_satisfaction(
-            task="List home directory",
+            task="List /home/user",
             task_type=TaskType.RETRIEVAL,
             tool_outputs=[],
             evidence_store=store,
@@ -235,7 +244,8 @@ class TestFileReading:
             tool_outputs=[],
             evidence_store=store,
         )
-        assert result.goal_satisfied is True
+        # The stored read has no path, so it cannot prove config.yaml was read.
+        assert result.goal_satisfied is False
 
     def test_file_reading_from_evidence_store_file_validation(self) -> None:
         store = _make_evidence_store(
@@ -284,7 +294,8 @@ class TestPDFExplanation:
             task_type=TaskType.RETRIEVAL,
             tool_outputs=[tr],
         )
-        assert result.goal_satisfied is True
+        # A vector-store hit is not tied to the named file: no early stop.
+        assert result.goal_satisfied is False
 
     def test_run_command_pdftotext_success(self) -> None:
         tr = _run_cmd_tr(
@@ -328,7 +339,7 @@ class TestPDFExplanation:
             tool_outputs=[],
             evidence_store=store,
         )
-        assert result.goal_satisfied is True
+        assert result.goal_satisfied is False
 
     def test_non_pdf_goal_skips_pdf_detector(self) -> None:
         """search_vector_store success on a non-PDF goal should NOT satisfy via PDF detector.
@@ -340,8 +351,8 @@ class TestPDFExplanation:
             task_type=TaskType.RETRIEVAL,
             tool_outputs=[],
         )
-        # _check_pdf_explanation must return None for non-PDF goals
-        assert detector._check_pdf_explanation() is None
+        # No concrete target: never satisfied
+        assert detector.detect().goal_satisfied is False
 
 
 # ---------------------------------------------------------------------------
@@ -372,7 +383,7 @@ class TestVersionQuery:
         assert result.goal_satisfied is True
 
     def test_uname_version_success(self) -> None:
-        tr = _run_cmd_tr("uname -r", "5.15.0-91-generic")
+        tr = _run_cmd_tr("uname --version", "uname (GNU coreutils) 9.4")
         result = check_goal_satisfaction(
             task="What is the uname version?",
             task_type=TaskType.RETRIEVAL,
@@ -475,9 +486,9 @@ class TestGoalSatisfactionDetector:
         assert result.confidence == 0.5
 
     def test_confidence_is_1_on_success(self) -> None:
-        tr = _tr("list_files", True, "file.txt")
+        tr = _tr("list_files", True, "file.txt", {"path": "src"})
         detector = GoalSatisfactionDetector(
-            task="List files",
+            task="List files in the src directory",
             task_type=TaskType.RETRIEVAL,
             tool_outputs=[tr],
         )

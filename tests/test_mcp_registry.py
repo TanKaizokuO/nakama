@@ -7,8 +7,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from mcp.types import Tool
 
-from nakama_kun.config.mcp import MCPSettings
-from nakama_kun.mcp.abstractions import MCPServerStatus
 from nakama_kun.mcp.client import MCPClient
 from nakama_kun.mcp.manager import MCPManager
 from nakama_kun.mcp.registry import MCPRegistry

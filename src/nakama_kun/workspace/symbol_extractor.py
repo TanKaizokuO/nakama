@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ast
 from pathlib import Path
+
 from nakama_kun.workspace.models import Symbol
 
 

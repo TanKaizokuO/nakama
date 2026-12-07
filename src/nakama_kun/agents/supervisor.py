@@ -13,6 +13,7 @@ from nakama_kun.agents.models import (
 )
 from nakama_kun.agents.registry import AgentCapabilityRegistry
 from nakama_kun.ai.models.message import Message
+from nakama_kun.orchestration.goal_satisfaction import is_retrieval_task
 
 
 class SupervisorAgent(BaseAgent):
@@ -43,8 +44,8 @@ class SupervisorAgent(BaseAgent):
         failure_rates = dict(telemetry.get("failure_rates") or {})
 
         # Track total runs vs failed runs for failure rate calculation
-        run_counts = {}
-        fail_counts = {}
+        run_counts: dict[str, int] = {}
+        fail_counts: dict[str, int] = {}
 
         # Scan agent history to rebuild run statistics and failures
         for h in history:
@@ -67,15 +68,21 @@ class SupervisorAgent(BaseAgent):
 
             # Check test failures
             test_rep = state.get("test_report")
-            if agent_name == "TestAgent" and test_rep:
-                if (test_rep.failed or 0) > 0 or (test_rep.errors or 0) > 0:
-                    is_fail = True
+            if (
+                agent_name == "TestAgent"
+                and test_rep
+                and ((test_rep.failed or 0) > 0 or (test_rep.errors or 0) > 0)
+            ):
+                is_fail = True
 
             # Check security vulnerabilities
             sec_rep = state.get("security_report")
-            if agent_name == "SecurityAgent" and sec_rep:
-                if (sec_rep.vulnerabilities or []) or (sec_rep.blocked_actions or []):
-                    is_fail = True
+            if (
+                agent_name == "SecurityAgent"
+                and sec_rep
+                and ((sec_rep.vulnerabilities or []) or (sec_rep.blocked_actions or []))
+            ):
+                is_fail = True
 
             if is_fail:
                 fail_counts[agent_name] = fail_counts.get(agent_name, 0) + 1
@@ -298,7 +305,7 @@ Please provide your rationale, task delegations updates, and specify the next ag
         if not active_agent:
             next_agents = ["RetrieverAgent"]
         elif active_agent == "RetrieverAgent":
-            if task_type == "RETRIEVAL":
+            if is_retrieval_task(task_type):
                 next_agents = ["ReviewerAgent"]
             else:
                 next_agents = ["CoderAgent"]

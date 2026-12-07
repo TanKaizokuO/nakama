@@ -1,18 +1,20 @@
 from __future__ import annotations
 
 import json
-import os
 from datetime import UTC, datetime
 from pathlib import Path
+
 import pytest
 
-from nakama_kun.ai.models.message import Message
-from nakama_kun.memory.models import SuccessfulTask, FailureRecord, UserPreference
-from nakama_kun.memory.sqlite_store import SQLiteMemoryStore
 from nakama_kun.memory.manager import MemoryManager
+from nakama_kun.memory.models import FailureRecord, SuccessfulTask, UserPreference
+from nakama_kun.memory.sqlite_store import SQLiteMemoryStore
 from nakama_kun.orchestration.nodes import make_reviewer_node
-from nakama_kun.orchestration.state import AgentState, RetryMemory
-from nakama_kun.orchestration.verification import VerificationReport, OutcomeSignal, FileArtifact
+from nakama_kun.orchestration.state import AgentState
+from nakama_kun.orchestration.verification import (
+    FileArtifact,
+    VerificationReport,
+)
 
 
 @pytest.fixture
@@ -256,13 +258,10 @@ async def test_reviewer_node_success_logging(monkeypatch: pytest.MonkeyPatch, te
     assert res["status"] == "done"
     assert res["reviewer_feedback"] is None
 
-    # Check store database to verify SuccessfulTask is written
+    # Reviewer approval is not evidence verification: no success is stored here.
+    # Verified outcomes are persisted once by the final response node (tests/test_memory_outcomes.py).
     store = SQLiteMemoryStore(str(temp_db_path))
-    successes = store.get_successes()
-    assert len(successes) == 1
-    assert successes[0].goal == "Ensure ruff and pytest are set up."
-    assert "pyproject.toml" in successes[0].files_changed
-    assert "write_file" in successes[0].tools_used
+    assert store.get_successes() == []
     assert "Ruff setup ran successfully" in state["retry_memory"]["completed_actions"]
 
 

@@ -4,12 +4,25 @@ import os
 import platform
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import TypedDict
 
-from nakama_kun.utils.file_helpers import get_home_dir, format_size, get_video_extensions
+from nakama_kun.utils.file_helpers import (
+    format_size,
+    get_home_dir,
+    get_video_extensions,
+)
 
 
-def get_videos_folder_path() -> Optional[Path]:
+class VideoFileInfo(TypedDict):
+    """Metadata for one video file found in the Videos folder."""
+
+    name: str
+    path: str
+    size: int
+    modified: str
+
+
+def get_videos_folder_path() -> Path | None:
     """Detect and return the path to the user's Videos folder."""
     home = get_home_dir()
     if not home:
@@ -30,14 +43,14 @@ def get_videos_folder_path() -> Optional[Path]:
 
 
 def list_videos(
-    folder_path: Path, extensions: Optional[List[str]] = None, recursive: bool = False
-) -> List[Dict[str, object]]:
+    folder_path: Path, extensions: list[str] | None = None, recursive: bool = False
+) -> list[VideoFileInfo]:
     """List video files in the given folder.
     Returns a list of dicts with 'name', 'path', 'size', 'modified' keys.
     """
     if extensions is None:
         extensions = get_video_extensions()
-    video_files = []
+    video_files: list[VideoFileInfo] = []
     # Use rglob if recursive, else glob
     pattern = "**/*" if recursive else "*"
     for item in folder_path.glob(pattern):
@@ -54,7 +67,7 @@ def list_videos(
     return video_files
 
 
-def generate_report(video_files: List[Dict[str, object]], folder_path: Path) -> str:
+def generate_report(video_files: list[VideoFileInfo], folder_path: Path) -> str:
     """Generate a human-readable summary report of video files."""
     if not video_files:
         return f"The folder '{folder_path}' contains no video files."

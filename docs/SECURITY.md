@@ -1,0 +1,96 @@
+# Security: trust boundary and command execution
+
+This page states what Nakama-kun does and does not protect against when the agent runs
+shell commands. It complements [SAFETY.md](SAFETY.md), which covers file-write approvals.
+
+## Trust boundary
+
+- **Nakama-kun is not a sandbox.** Commands run as the same OS user, on the same host, with
+  the same filesystem and network access as the process that started the agent. The working
+  directory is set to the workspace, but that is a convenience, not isolation.
+- The command policy is a text-level classifier. It refuses forms it cannot inspect and asks
+  for approval for risky ones, but an allowed interpreter (`python`, `node`, `make`, `pytest`
+  running project code) can still do anything the user account can do. Treat the workspace's
+  own code as trusted, or run the agent inside a container or VM you control.
+- Process-group cleanup bounds the lifetime of what a command starts. A descendant that
+  deliberately calls `setsid` or double-forks out of the group is not tracked.
+- Linux is the verified platform. Process-group handling uses POSIX `killpg`; other platforms
+  are not supported for `run_command`.
+
+## Command policy (`run_command`)
+
+Source: `src/nakama_kun/tools/command_policy.py`, enforced in
+`src/nakama_kun/tools/core/run_command.py` before any process is created.
+
+Every command is classified as one of:
+
+| Class | Behaviour | Examples |
+| :--- | :--- | :--- |
+| **allow** | Runs. | `ls`, `cat`, `grep`, `python -m pytest -q`, `git status`, `ruff check .`, writes such as `touch`/`mkdir`/`cp` inside the workspace |
+| **approval required** | Runs only after a yes in the **terminal** UI. Refused in every non-interactive mode. | package installs (`pip install`, `npm install`, `uv add`), network tools (`curl`, `wget`, `ssh`), `git push`/`pull`/`reset --hard`/`clean`/`config`, `rm -r`/`rm -f`, `find -exec`/`-delete`, `xargs`, shell scripts (`bash x.sh`), path-qualified programs (`./run.sh`), variable expansion (`$VAR`), env assignments (`FOO=1 cmd`), inline interpreter code (`python -c`, `node -e`/`-p`), reading credential files (`~/.ssh`, `.env`, `.netrc`), unknown programs |
+| **deny** | Never runs, approval or not. | privilege elevation (`sudo`, `su`, `doas`, `pkexec`); system-destructive commands (`mkfs`, `dd of=/dev/…`, `shutdown`, `mount`); `rm` of the workspace, home or an ancestor; writes or `cd` outside the workspace (`> /etc/x`, `cp a /tmp/b`, `ln -s /etc/passwd x`); piping into a shell or interpreter (`curl … \| sh`, `… \| python`); nested shell code (`bash -c`, `sh -c`); `eval`, `exec`, `source`; command or process substitution (`$(…)`, backticks, `<(…)`), `${…}`; subshells and grouping (`( … )`, `{ …; }`, function definitions); background jobs (`&`); here-documents; multi-line commands; overriding `PATH`, `LD_PRELOAD` and similar |
+
+How classification works:
+
+1. The raw string is scanned with quote tracking. Substitutions, multi-line input and
+   unbalanced quotes are denied.
+2. It is tokenised with `shlex` and split on `;`, `&&`, `||` and `|`. Redirections are
+   extracted; every write target must resolve inside the workspace.
+3. Every simple command is classified on its own (transparent wrappers such as `nohup`,
+   `time` and `timeout` are unwrapped first). The most severe verdict wins.
+4. Anything not recognised needs approval. The policy prefers refusing a legitimate
+   compound command to guessing that arbitrary shell code is safe.
+
+A single simple command without globs or expansions runs directly with `exec` (no shell).
+Compound commands that passed the policy run through `/bin/sh -c`.
+
+### Approval is terminal-only
+
+- The terminal agent mode wires `TerminalCommandApprover` (`src/nakama_kun/safety/terminal.py`).
+- Telegram, the web UI, the benchmark and `build_default_registry()` without a
+  `command_approver` are **non-interactive**: approval-required commands return
+  `APPROVAL_REQUIRED … The command was not run.` and no process is created. There is no
+  remote approval channel for shell commands.
+- Denied commands are never offered for approval.
+
+## Execution lifecycle
+
+- **Asynchronous**: `asyncio.create_subprocess_exec` / `_shell`; the event loop stays responsive.
+- **Own process group**: the child starts with `start_new_session=True`.
+- **Timeout** (default 30 s, max 600 s) and **cancellation**: the whole group gets `SIGTERM`,
+  then `SIGKILL` after a 1 s grace period, and the leader is reaped. A timeout raises
+  `CommandTimeoutError`.
+- **Normal exit**: any group members still running after the leader exits are killed, so
+  they cannot hold the output pipes open or outlive the call.
+- **Bounded output**: stdout and stderr are drained concurrently under one combined cap
+  (8000 bytes by default). Bytes past the cap are read and discarded, never stored; the
+  result marks the stream `...[stdout truncated]`.
+- **Result shape** is unchanged: JSON with `success`, `exit_code`, `stdout`, `stderr`. A
+  program that cannot be found reports exit code 127.
+
+## Environment scrub
+
+Children get an **allow-listed** environment (`build_child_env` in `run_command.py`): `PATH`,
+`HOME`, `USER`, locale (`LANG`, `LC_*`), `TERM`, `TZ`, temp dirs, `VIRTUAL_ENV`, non-secret
+`PYTHON*` settings, `XDG_*` dirs, `CI`, colour flags and CA-bundle paths. Everything else —
+API keys, bot tokens, cloud credentials — is dropped.
+
+Extra names can be passed through with `NAKAMA_COMMAND_ENV_ALLOW=NAME1,NAME2` (the benchmark
+uses this for `BENCH_NET_LOG`). Names that look secret (`KEY`, `TOKEN`, `SECRET`, `PASSW`,
+`AUTH`, `CREDENTIAL`, `SESSION`, `COOKIE`, `PRIVATE`) are refused even when listed.
+
+## Logging
+
+Command strings are passed through `redact_command` before they are logged by the router or
+the command tool: `Bearer`/`token` values, `*KEY=`/`*TOKEN=`/`*SECRET=`-style assignments,
+`--password`/`--token` flags and `user:password@` URL credentials are masked. Redaction is
+best-effort pattern matching; do not put credentials in commands.
+
+## Tests
+
+- `tests/security/test_command_policy.py`: the adversarial corpus (allow, approval and deny,
+  including chaining and metacharacter bypasses), a no-spawn check for every blocked command in
+  non-interactive mode, timeout and cancellation reaping a grandchild, output flood
+  truncation, environment scrub and a secret sentinel that must not reach the child or logs.
+- `tests/test_tools.py`, `tests/test_retrieval_safety.py`: result shape and the retrieval
+  guard working together with the policy.

@@ -2,8 +2,7 @@ from __future__ import annotations
 
 import io
 import urllib.error
-from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch, mock_open
+from unittest.mock import AsyncMock, MagicMock, mock_open, patch
 
 import pytest
 from pydantic import SecretStr
@@ -37,7 +36,7 @@ async def test_whisper_stt_success(voice_settings: VoiceSettings) -> None:
         mock_openai_class.return_value = mock_client
         mock_client.audio.transcriptions.create = AsyncMock(return_value=mock_resp)
 
-        with patch("builtins.open", mock_open()) as mock_file:
+        with patch("builtins.open", mock_open()):
             result = await stt.transcribe("dummy_path.wav")
             assert result == "Hello world"
             mock_client.audio.transcriptions.create.assert_called_once()

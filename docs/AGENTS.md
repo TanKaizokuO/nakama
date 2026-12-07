@@ -71,18 +71,20 @@ sequenceDiagram
     end
 ```
 
+The diagram shows one typical order of hand-offs, not a guarantee. The Supervisor chooses agents at run time, one decision can name several agents, and the graph then routes to all of them in one step. Overlapping execution of those agents is not verified by the test suite.
+
 ---
 
 ## 3. Sub-Agent Specifications
 
 ### A. SupervisorAgent
-- **Responsibility**: Dynamically schedules the execution queue of specialized agents and builds task delegation metrics (utilization, failure rates, latencies).
+- **Responsibility**: Dynamically schedules the next specialized agents to run and builds task delegation metrics (utilization, failure rates, latencies).
 - **Inputs**: `goal`, `agent_history`, `agent_metrics`, `retrieval_package`, `coder_proposals`, `test_report`, `security_report`, `verification_report`, `reviewer_feedback`, `supervisor_telemetry`.
 - **Outputs**:
   - `status`: "executing" or "done" (delegating to `final_response`).
   - `delegations`: List of `TaskDelegation` models.
   - `supervisor_telemetry`: Updated running latencies and failure distributions.
-- **Fail-Safe / Fallback**: Sequential fallback scheduling matches classic linear pipelines (`RetrieverAgent` -> `CoderAgent` -> `TestAgent` -> `SecurityAgent` -> `VerifierAgent` -> `ReviewerAgent`).
+- **Fail-Safe / Fallback**: If the LLM call fails or its decision cannot be parsed, `_get_fallback_decision` schedules one agent per step in a fixed order (`RetrieverAgent` -> `CoderAgent` -> `TestAgent` -> `SecurityAgent` -> `VerifierAgent` -> `ReviewerAgent`). RETRIEVAL tasks go from `RetrieverAgent` straight to `ReviewerAgent`, and a rejected review returns to `CoderAgent`.
 
 ### B. PlannerAgent
 - **Responsibility**: Generates detailed, structured plans incorporating codebase RAG summaries and semantic memory insights.

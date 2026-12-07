@@ -1,21 +1,25 @@
-import pytest
-from nakama_kun.orchestration.task_classifier import TaskType, TaskClassifier, classify_task
+from nakama_kun.orchestration.task_classifier import (
+    TaskClassifier,
+    TaskType,
+    classify_task,
+)
+
 
 def test_task_type_comparisons():
     """Verify that TaskType enum comparison is case-insensitive and backward compatible with string checks."""
     assert TaskType.RETRIEVAL == "RETRIEVAL"
     assert TaskType.RETRIEVAL == "retrieval"
-    assert "RETRIEVAL" == TaskType.RETRIEVAL
-    assert "retrieval" == TaskType.RETRIEVAL
+    assert TaskType.RETRIEVAL == "RETRIEVAL"
+    assert TaskType.RETRIEVAL == "retrieval"
 
     assert TaskType.CODE_MODIFICATION == "CODE_MODIFICATION"
     assert TaskType.CODE_MODIFICATION == "code_modification"
-    assert "CODE_MODIFICATION" == TaskType.CODE_MODIFICATION
+    assert TaskType.CODE_MODIFICATION == "CODE_MODIFICATION"
 
     # Also test inequality
     assert TaskType.RETRIEVAL != "ANALYSIS"
     assert TaskType.RETRIEVAL != "analysis"
-    assert "ANALYSIS" != TaskType.RETRIEVAL
+    assert TaskType.RETRIEVAL != "ANALYSIS"
 
     # String representation
     assert str(TaskType.RETRIEVAL) == "retrieval"

@@ -1,15 +1,14 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any
 
 import typer
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
-from nakama_kun.mcp.manager import MCPManager
 from nakama_kun.mcp.abstractions import MCPServerStatus
+from nakama_kun.mcp.manager import MCPManager
 
 mcp_app = typer.Typer(
     name="mcp",

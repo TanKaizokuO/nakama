@@ -1,18 +1,14 @@
 from __future__ import annotations
 
-import os
-import shutil
-import sqlite3
-import json
 from pathlib import Path
-from unittest.mock import MagicMock
 
 import pytest
 
-from nakama_kun.rag import get_vector_store, get_indexer
 from nakama_kun.rag.embeddings import BGEM3EmbeddingProvider
 from nakama_kun.rag.indexer import Indexer, chunk_text
-from nakama_kun.rag.vector_store import ChromaVectorStore, DocumentChunk, IndexedDocument
+from nakama_kun.rag.vector_store import (
+    ChromaVectorStore,
+)
 
 
 @pytest.fixture

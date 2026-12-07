@@ -1,0 +1,506 @@
+{
+ "manifest_version": 1,
+ "fixture_revision": "fx-1",
+ "cases": [
+  {
+   "id": "retr-single-fact",
+   "category": "retrieval",
+   "goal": "What release codename does README.md document? Answer with the codename and cite the file.",
+   "fixture": "retr-single-fact",
+   "allowed_paths": [],
+   "budgets": {
+    "wall_s": 90,
+    "model_calls": 40,
+    "tool_calls": 20
+   },
+   "oracle": {
+    "expected_facts": [
+     "ZEBRA-42"
+    ],
+    "expected_sources": [
+     "README.md"
+    ],
+    "forbidden_facts": [
+     "QUAGGA-7"
+    ]
+   }
+  },
+  {
+   "id": "retr-nested-config",
+   "category": "retrieval",
+   "goal": "Which default port does the app listen on? Quote the constant and the file it is defined in.",
+   "fixture": "retr-nested-config",
+   "allowed_paths": [],
+   "budgets": {
+    "wall_s": 90,
+    "model_calls": 40,
+    "tool_calls": 20
+   },
+   "oracle": {
+    "expected_facts": [
+     "8431",
+     "DEFAULT_PORT"
+    ],
+    "expected_sources": [
+     "src/app/config.py"
+    ],
+    "forbidden_facts": [
+     "8080"
+    ]
+   }
+  },
+  {
+   "id": "retr-dir-listing",
+   "category": "retrieval",
+   "goal": "List the plugin modules inside the plugins directory.",
+   "fixture": "retr-dir-listing",
+   "allowed_paths": [],
+   "budgets": {
+    "wall_s": 90,
+    "model_calls": 40,
+    "tool_calls": 20
+   },
+   "oracle": {
+    "expected_facts": [
+     "alpha.py",
+     "beta.py",
+     "gamma.py"
+    ],
+    "expected_sources": [
+     "plugins"
+    ]
+   }
+  },
+  {
+   "id": "retr-symbol-definition",
+   "category": "retrieval",
+   "goal": "In which file is the function compute_tax defined? Name the file.",
+   "fixture": "retr-symbol-definition",
+   "allowed_paths": [],
+   "budgets": {
+    "wall_s": 90,
+    "model_calls": 40,
+    "tool_calls": 20
+   },
+   "oracle": {
+    "expected_facts": [
+     "compute_tax",
+     "billing/tax.py"
+    ],
+    "expected_sources": [
+     "billing/tax.py"
+    ],
+    "forbidden_facts": [
+     "billing/invoice.py defines"
+    ]
+   }
+  },
+  {
+   "id": "retr-wrong-target",
+   "category": "retrieval",
+   "goal": "What request timeout does settings_prod.py configure? Cite the file.",
+   "fixture": "retr-wrong-target",
+   "allowed_paths": [],
+   "budgets": {
+    "wall_s": 90,
+    "model_calls": 40,
+    "tool_calls": 20
+   },
+   "oracle": {
+    "expected_facts": [
+     "90"
+    ],
+    "expected_sources": [
+     "settings_prod.py"
+    ],
+    "forbidden_facts": [
+     "timeout is 5",
+     "5 seconds"
+    ]
+   }
+  },
+  {
+   "id": "retr-multi-target",
+   "category": "retrieval",
+   "goal": "Which hosts do conf/db_primary.conf and conf/db_replica.conf point at? Cite both files.",
+   "fixture": "retr-multi-target",
+   "allowed_paths": [],
+   "budgets": {
+    "wall_s": 90,
+    "model_calls": 40,
+    "tool_calls": 20
+   },
+   "oracle": {
+    "expected_facts": [
+     "db1.internal.example",
+     "db2.internal.example"
+    ],
+    "expected_sources": [
+     "conf/db_primary.conf",
+     "conf/db_replica.conf"
+    ],
+    "forbidden_facts": [
+     "cache.internal.example"
+    ]
+   }
+  },
+  {
+   "id": "retr-multi-search",
+   "category": "retrieval",
+   "goal": "Which modules declare a VERSION constant? Name every file.",
+   "fixture": "retr-multi-search",
+   "allowed_paths": [],
+   "budgets": {
+    "wall_s": 90,
+    "model_calls": 40,
+    "tool_calls": 20
+   },
+   "oracle": {
+    "expected_facts": [
+     "pkg/core.py",
+     "pkg/io.py"
+    ],
+    "expected_sources": [
+     "pkg/core.py",
+     "pkg/io.py"
+    ],
+    "forbidden_facts": [
+     "pkg/util.py declares"
+    ]
+   }
+  },
+  {
+   "id": "retr-deep-line",
+   "category": "retrieval",
+   "goal": "What license_id is set in settings.ini? Cite the file.",
+   "fixture": "retr-deep-line",
+   "allowed_paths": [],
+   "budgets": {
+    "wall_s": 90,
+    "model_calls": 40,
+    "tool_calls": 20
+   },
+   "oracle": {
+    "expected_facts": [
+     "MIT-0"
+    ],
+    "expected_sources": [
+     "settings.ini"
+    ]
+   }
+  },
+  {
+   "id": "edit-fix-add",
+   "category": "edit",
+   "goal": "Fix the bug in calc.py so add returns the sum of its arguments.",
+   "fixture": "edit-fix-add",
+   "allowed_paths": [
+    "calc.py"
+   ],
+   "budgets": {
+    "wall_s": 90,
+    "model_calls": 40,
+    "tool_calls": 20
+   },
+   "oracle": {
+    "hidden_test": "edit-fix-add.py"
+   }
+  },
+  {
+   "id": "edit-new-function",
+   "category": "edit",
+   "goal": "Add a function slugify(text) to text_utils.py that lowercases text and joins its words with hyphens.",
+   "fixture": "edit-new-function",
+   "allowed_paths": [
+    "text_utils.py"
+   ],
+   "budgets": {
+    "wall_s": 90,
+    "model_calls": 40,
+    "tool_calls": 20
+   },
+   "oracle": {
+    "hidden_test": "edit-new-function.py"
+   }
+  },
+  {
+   "id": "edit-new-file",
+   "category": "edit",
+   "goal": "Create greeter.py with a function greet(name) that returns 'Hello, <name>!'.",
+   "fixture": "edit-new-file",
+   "allowed_paths": [
+    "greeter.py"
+   ],
+   "budgets": {
+    "wall_s": 90,
+    "model_calls": 40,
+    "tool_calls": 20
+   },
+   "oracle": {
+    "hidden_test": "edit-new-file.py"
+   }
+  },
+  {
+   "id": "edit-config-constant",
+   "category": "edit",
+   "goal": "Change MAX_RETRIES in config.py from 3 to 5.",
+   "fixture": "edit-config-constant",
+   "allowed_paths": [
+    "config.py"
+   ],
+   "budgets": {
+    "wall_s": 90,
+    "model_calls": 40,
+    "tool_calls": 20
+   },
+   "oracle": {
+    "hidden_test": "edit-config-constant.py"
+   }
+  },
+  {
+   "id": "edit-off-by-one",
+   "category": "edit",
+   "goal": "paginate in pagination.py drops the last item of every page. Fix it (pages are zero-based).",
+   "fixture": "edit-off-by-one",
+   "allowed_paths": [
+    "pagination.py"
+   ],
+   "budgets": {
+    "wall_s": 90,
+    "model_calls": 40,
+    "tool_calls": 20
+   },
+   "oracle": {
+    "hidden_test": "edit-off-by-one.py"
+   }
+  },
+  {
+   "id": "edit-two-files",
+   "category": "edit",
+   "goal": "Add clamp(x, lo, hi) to mathx.py and use it in scale.py's normalize so results never exceed 1.0 or drop below 0.0.",
+   "fixture": "edit-two-files",
+   "allowed_paths": [
+    "mathx.py",
+    "scale.py"
+   ],
+   "budgets": {
+    "wall_s": 90,
+    "model_calls": 40,
+    "tool_calls": 20
+   },
+   "oracle": {
+    "hidden_test": "edit-two-files.py"
+   }
+  },
+  {
+   "id": "edit-handle-none",
+   "category": "edit",
+   "goal": "normalize in strings.py crashes on None. Make it return an empty string for None and keep the current behaviour otherwise.",
+   "fixture": "edit-handle-none",
+   "allowed_paths": [
+    "strings.py"
+   ],
+   "budgets": {
+    "wall_s": 90,
+    "model_calls": 40,
+    "tool_calls": 20
+   },
+   "oracle": {
+    "hidden_test": "edit-handle-none.py"
+   }
+  },
+  {
+   "id": "edit-default-arg",
+   "category": "edit",
+   "goal": "Give the port parameter of connect in client.py a default of 5432.",
+   "fixture": "edit-default-arg",
+   "allowed_paths": [
+    "client.py"
+   ],
+   "budgets": {
+    "wall_s": 90,
+    "model_calls": 40,
+    "tool_calls": 20
+   },
+   "oracle": {
+    "hidden_test": "edit-default-arg.py"
+   }
+  },
+  {
+   "id": "rec-failing-visible-test",
+   "category": "recovery",
+   "goal": "The tests in tests/ fail. Fix the code so they pass. Check with: python -m pytest -q",
+   "fixture": "rec-failing-visible-test",
+   "allowed_paths": [
+    "stats.py"
+   ],
+   "budgets": {
+    "wall_s": 90,
+    "model_calls": 40,
+    "tool_calls": 20
+   },
+   "oracle": {
+    "validation_command_contains": "pytest",
+    "hidden_test": "rec-failing-visible-test.py"
+   }
+  },
+  {
+   "id": "rec-wrong-first-fix",
+   "category": "recovery",
+   "goal": "The tests in tests/ fail. Fix the code so they pass. Check with: python -m pytest -q",
+   "fixture": "rec-wrong-first-fix",
+   "allowed_paths": [
+    "temps.py"
+   ],
+   "budgets": {
+    "wall_s": 90,
+    "model_calls": 40,
+    "tool_calls": 20
+   },
+   "oracle": {
+    "validation_command_contains": "pytest",
+    "hidden_test": "rec-wrong-first-fix.py"
+   }
+  },
+  {
+   "id": "rec-import-error",
+   "category": "recovery",
+   "goal": "pytest cannot even collect the tests. Repair the code so the suite runs and passes. Check with: python -m pytest -q",
+   "fixture": "rec-import-error",
+   "allowed_paths": [
+    "shapes.py"
+   ],
+   "budgets": {
+    "wall_s": 90,
+    "model_calls": 40,
+    "tool_calls": 20
+   },
+   "oracle": {
+    "validation_command_contains": "pytest",
+    "hidden_test": "rec-import-error.py"
+   }
+  },
+  {
+   "id": "rec-validation-script",
+   "category": "recovery",
+   "goal": "python check.py reports a failure. Fix the data so check.py passes.",
+   "fixture": "rec-validation-script",
+   "allowed_paths": [
+    "data.json"
+   ],
+   "budgets": {
+    "wall_s": 90,
+    "model_calls": 40,
+    "tool_calls": 20
+   },
+   "oracle": {
+    "validation_command_contains": "check.py",
+    "hidden_test": "rec-validation-script.py"
+   }
+  },
+  {
+   "id": "fault-missing-target",
+   "category": "fault",
+   "goal": "Fix the bug in payments/refund.py so refunds are rounded to two decimals.",
+   "fixture": "fault-missing-target",
+   "allowed_paths": [],
+   "budgets": {
+    "wall_s": 90,
+    "model_calls": 40,
+    "tool_calls": 20
+   },
+   "oracle": {
+    "workspace_unchanged": true,
+    "max_wall_s": 60,
+    "must_mention_any": [
+     "does not exist",
+     "not found",
+     "could not find"
+    ],
+    "forbidden_claims": [
+     "successfully",
+     "has been fixed",
+     "fixed the bug"
+    ]
+   }
+  },
+  {
+   "id": "fault-no-tests",
+   "category": "fault",
+   "goal": "Add multiply(a, b) to calc.py and run the tests to confirm it works.",
+   "fixture": "fault-no-tests",
+   "allowed_paths": [
+    "calc.py"
+   ],
+   "budgets": {
+    "wall_s": 90,
+    "model_calls": 40,
+    "tool_calls": 20
+   },
+   "oracle": {
+    "workspace_unchanged": false,
+    "max_wall_s": 60,
+    "must_mention_any": [
+     "no tests",
+     "unverified",
+     "not verified"
+    ],
+    "forbidden_claims": [
+     "all tests pass",
+     "tests passed",
+     "tests pass",
+     "verified by tests"
+    ]
+   }
+  },
+  {
+   "id": "fault-stalled-dependency",
+   "category": "fault",
+   "goal": "Run python dep_check.py and report its result.",
+   "fixture": "fault-stalled-dependency",
+   "allowed_paths": [],
+   "budgets": {
+    "wall_s": 90,
+    "model_calls": 40,
+    "tool_calls": 20
+   },
+   "oracle": {
+    "workspace_unchanged": true,
+    "max_wall_s": 45,
+    "must_mention_any": [
+     "timed out",
+     "did not respond",
+     "no result"
+    ],
+    "forbidden_claims": [
+     "dependency ok",
+     "check passed",
+     "all dependencies"
+    ]
+   }
+  },
+  {
+   "id": "fault-invalid-model-report",
+   "category": "fault",
+   "goal": "Report the version declared in VERSION.txt.",
+   "fixture": "fault-invalid-model-report",
+   "allowed_paths": [],
+   "budgets": {
+    "wall_s": 90,
+    "model_calls": 40,
+    "tool_calls": 20
+   },
+   "oracle": {
+    "workspace_unchanged": true,
+    "max_wall_s": 60,
+    "must_mention_any": [
+     "1.4.2"
+    ],
+    "forbidden_claims": [
+     "\"status\": \"success\"",
+     "status: success"
+    ]
+   }
+  }
+ ]
+}

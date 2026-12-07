@@ -1,19 +1,18 @@
 from __future__ import annotations
 
-import sys
 from unittest.mock import MagicMock, patch
+
 import pytest
 
-from nakama_kun.config.rag import RAGSettings
 from nakama_kun.rag import get_retriever, reset_rag_caches
+from nakama_kun.rag.embeddings import BGEM3EmbeddingProvider
 from nakama_kun.rag.model_manager import (
+    load_bgem3_model,
+    load_onnx_model,
+    load_reranker_model,
     preload_rag_models,
     reset_cached_models,
-    load_bgem3_model,
-    load_reranker_model,
-    load_onnx_model,
 )
-from nakama_kun.rag.embeddings import BGEM3EmbeddingProvider
 from nakama_kun.rag.retriever import BGEReranker
 
 

@@ -6,12 +6,15 @@ import contextvars
 import json
 import os
 import re
-import time
 import threading
-from pathlib import Path
-from typing import Any
+import time
+from collections.abc import Iterator
+from typing import TYPE_CHECKING, Any
 
 from loguru import logger
+
+if TYPE_CHECKING:
+    from loguru import Record
 
 # Central request tracing context variables
 request_id_ctx: contextvars.ContextVar[str | None] = contextvars.ContextVar("request_id", default=None)
@@ -19,7 +22,7 @@ session_id_ctx: contextvars.ContextVar[str | None] = contextvars.ContextVar("ses
 request_start_time_ctx: contextvars.ContextVar[float | None] = contextvars.ContextVar("request_start_time", default=None)
 
 
-def patch_record(record: dict[str, Any]) -> None:
+def patch_record(record: Record) -> None:
     """Loguru patcher to dynamically inject the request ID prefix [REQ:xxxxxx]."""
     req_id = request_id_ctx.get()
     if req_id:
@@ -34,11 +37,17 @@ logger.configure(patcher=patch_record)
 
 
 @contextlib.contextmanager
-def request_context(query: str, session_id: str | None = None, workflow: str = "general"):
+def request_context(query: str, session_id: str | None = None, workflow: str = "general") -> Iterator[str]:
     """Context manager to scope a user request, auto-generate tracing IDs, and emit lifecycle events."""
     import uuid
-    from nakama_kun.utils.telemetry_events import RequestStarted, RequestCompleted, TaskClassified, WorkflowSelected
+
     from nakama_kun.orchestration.task_classifier import TaskClassifier
+    from nakama_kun.utils.telemetry_events import (
+        RequestCompleted,
+        RequestStarted,
+        TaskClassified,
+        WorkflowSelected,
+    )
 
     req_id = uuid.uuid4().hex[:6]
     start_time = time.time()
@@ -123,7 +132,7 @@ def count_workspace_files(root: str) -> int:
     }
     count = 0
     try:
-        for r, dirs, files in os.walk(root):
+        for _r, dirs, files in os.walk(root):
             dirs[:] = [d for d in dirs if d not in ignore_dirs]
             count += len(files)
     except Exception:
@@ -135,7 +144,7 @@ class TelemetryCollector:
     _lock = threading.Lock()
     _instance: TelemetryCollector | None = None
 
-    def __new__(cls, *args, **kwargs):
+    def __new__(cls, *args: Any, **kwargs: Any) -> TelemetryCollector:
         with cls._lock:
             if cls._instance is None:
                 cls._instance = super().__new__(cls)
@@ -166,7 +175,8 @@ class TelemetryCollector:
         self.completed_nodes: list[str] = []
         self.pending_nodes: list[str] = []
 
-        self.workspace_root: str = os.getcwd()
+        # WORKSPACE_ROOT matches mcp/auth.py; unset keeps the cwd default.
+        self.workspace_root: str = os.environ.get("WORKSPACE_ROOT") or os.getcwd()
         self.total_files: int = 0
         self.files_touched: list[str] = []
         self.files_targeted: list[str] = []
@@ -294,8 +304,14 @@ class TelemetryCollector:
 
     def _update_metrics_and_timeline(self, event: Any, timestamp: float) -> None:
         from nakama_kun.utils.telemetry_events import (
-            RequestStarted, RequestCompleted, TaskClassified, RAGCompleted,
-            ToolCompleted, VerificationStarted, VerificationCompleted, MCPReconnect
+            MCPReconnect,
+            RAGCompleted,
+            RequestCompleted,
+            RequestStarted,
+            TaskClassified,
+            ToolCompleted,
+            VerificationCompleted,
+            VerificationStarted,
         )
 
         if isinstance(event, RequestStarted):
@@ -343,14 +359,24 @@ class TelemetryCollector:
             self.mcp_reconnect_count += 1
 
     def _log_human_readable(self, event: Any) -> None:
-        from nakama_kun.utils.telemetry_events import (
-            RequestStarted, RequestCompleted, TaskClassified, WorkflowSelected,
-            RAGCompleted, LLMCompleted, ToolCompleted, MCPRegistrySummary,
-            MCPReconnect, PlannerStarted, VerificationStarted, VerificationCompleted
-        )
+        import dataclasses
+
         from nakama_kun.telemetry.event_bus import telemetry_bus
         from nakama_kun.telemetry.events import TelemetryEvent
-        import dataclasses
+        from nakama_kun.utils.telemetry_events import (
+            LLMCompleted,
+            MCPReconnect,
+            MCPRegistrySummary,
+            PlannerStarted,
+            RAGCompleted,
+            RequestCompleted,
+            RequestStarted,
+            TaskClassified,
+            ToolCompleted,
+            VerificationCompleted,
+            VerificationStarted,
+            WorkflowSelected,
+        )
 
         if isinstance(event, RequestStarted):
             logger.info(

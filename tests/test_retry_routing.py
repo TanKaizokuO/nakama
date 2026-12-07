@@ -9,9 +9,11 @@ def test_retry_routing_successful_retrieval() -> None:
     # Under a successful retrieval task, goal_satisfied is True.
     # Even if there's reviewer feedback (rejection), route_after_review must bypass retries and route directly to final_response.
     state: AgentState = {
-        "goal": "List contents of project",
+        "goal": "List contents of src/",
         "task_type": TASK_TYPE_RETRIEVAL,
-        "tool_results": [{"tool": "list_files", "success": True, "content": "file.txt"}],
+        "tool_results": [
+            {"tool": "list_files", "arguments": {"path": "src"}, "success": True, "content": "file.txt"}
+        ],
         "evidence_store": None,
         "agent_history": [],
         "reviewer_feedback": "Please retry, something is missing",

@@ -33,7 +33,7 @@
 *   🧠 **In-Memory Retry System**: Remembers tool failures, validation errors, and syntax issues in the current execution loop, automatically feeding this context back to the planning and executor stages to avoid repetitive mistakes.
 *   🔒 **Retrieval Safety Guard**: Intelligently locks workspace mutations when executing pure search or retrieval tasks, ensuring zero unintended file modifications or environment writes.
 *   🔍 **Immutable Evidence Store**: Collects read segments, written contents, command outputs, and directory trees, ensuring the final output is grounded strictly in evidence to eradicate hallucinations.
-*   ⚡ **Early-Stop Execution**: Evaluates goal satisfaction after every single tool call. If the target condition is met, it halts immediately, bypassing costly nodes to minimize API overhead.
+*   ⚡ **Early-Stop Execution**: For retrieval tasks that name concrete targets (files, directories, program versions), stops once successful tool evidence covers every requested target, then takes a deterministic edge to the final report. Wrong, partial or empty evidence never ends a task as success, and modifying tasks never early-stop.
 *   🔍 **Workspace Understanding**: Automatically scans repository structures, extracts code symbols (classes, functions, methods, imports) via AST parsing, models dependencies using directed graphs, and runs change impact analysis.
 *   🧠 **Long-Term Memory**: Semantically indexes goals, failures, resolutions, and preferences using SQLite and ChromaDB. It retrieves past experiences to drive planning, guide failure prevention, and enforce custom formatting/testing rules.
 *   🤖 **Multi-Agent Architecture**: A `SupervisorAgent` dynamically decomposes goals and dispatches specialized agents (Coder, Tester, Security, Retriever, Reviewer, Verifier) concurrently, with telemetry and fallback scheduling.
@@ -427,9 +427,11 @@ When Nakama-kun identifies a task as a **Retrieval Task**, the router locks muta
 *   *Attempting to modify the workspace triggers an immediate safety violation.*
 
 ### 2. Early-Stop Execution
-Instead of exploring endlessly after the goal is already met:
-- After every tool execution, the node invokes the `GoalSatisfactionDetector`.
-- If satisfied, the execution loop is instantly terminated, bypassing reviewer and verification latency, jumping straight to the grounded final report.
+Applies only to supported retrieval goals with verified evidence (`orchestration/goal_satisfaction.py`):
+- The goal is parsed into structured targets: files to read, directories to list, programs whose version is asked. A goal with no concrete or an ambiguous target ("the current directory", "which modules ...") is never short-circuited; normal routing decides.
+- A target is proven only by successful, non-empty tool output of the matching kind for that exact path (or a path ending in it). A different file, a vector-store hit, a retriever package or the bare `goal_satisfied` flag is not proof.
+- The Coder loop stops once every target is proven, and the Supervisor's routing takes the final-response edge without another specialist round. The final report marks unproven targets as incomplete.
+- Modifying tasks never early-stop, so the verification gate always runs. Set `NAKAMA_EARLY_STOP=0` to switch early stop off (target validation stays on).
 
 ### 3. Reviewer Modes
 - **CODE_REVIEW**: Runs when files are modified. Reviews implementation sanity, styling issues, and test execution reports.

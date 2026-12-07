@@ -18,7 +18,10 @@ from nakama_kun.orchestration.evidence import (
     render_evidence_facts,
     render_final_report,
 )
-from nakama_kun.orchestration.goal_satisfaction import check_goal_satisfaction
+from nakama_kun.orchestration.goal_satisfaction import (
+    check_goal_satisfaction,
+    retrieval_goal_proven,
+)
 from nakama_kun.orchestration.state import AgentState, RetryMemory
 from nakama_kun.orchestration.task_classifier import (
     TASK_TYPE_RETRIEVAL,
@@ -1573,17 +1576,16 @@ def make_reviewer_agent_node(chat_service: ChatService, workspace_root: str | No
                 "messages": [Message(role="assistant", content=f"Reviewer: Rejected. {feedback}")],
             }
 
-        # Auto-approve RETRIEVAL tasks with evidence or goal satisfied
-        task_type = state.get("task_type") or "MODIFICATION"
-        retrieval_package = state.get("retrieval_package")
-        goal_satisfied = state.get("goal_satisfied", False)
-
-        if task_type == "RETRIEVAL" and (goal_satisfied or retrieval_package is not None):
-            logger.info("[LangGraph] RETRIEVAL task with evidence/goal satisfied — auto-approving.")
+        # Auto-approve a retrieval task only when tool evidence proves every
+        # requested target. A (possibly empty) retrieval package or the bare
+        # goal_satisfied flag is not proof; anything else goes to the reviewer.
+        proof = retrieval_goal_proven(state)
+        if proof.goal_satisfied:
+            logger.info(f"[LangGraph] Retrieval targets proven — auto-approving. {proof.explanation}")
             history = list(state.get("agent_history", []))
             history.append({
                 "agent": "ReviewerAgent",
-                "thought": "Auto-approved retrieval task because evidence was gathered or goal is satisfied.",
+                "thought": f"Auto-approved retrieval task: {proof.explanation}",
                 "handoff": {
                     "approved": True,
                     "route_to": None,

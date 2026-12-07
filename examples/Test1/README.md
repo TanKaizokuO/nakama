@@ -50,7 +50,7 @@ python calculator.py
 Tests are written using Python's built-in `unittest` framework.
 
 ```bash
-cd Test1
+cd examples/Test1
 python -m unittest test_calculator.py
 ```
 

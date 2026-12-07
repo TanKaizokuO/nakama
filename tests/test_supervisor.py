@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -152,7 +153,7 @@ async def test_supervisor_agent_fallback_and_telemetry() -> None:
 
 
 @pytest.mark.anyio
-async def test_supervisor_dynamic_routing_and_workflow() -> None:
+async def test_supervisor_dynamic_routing_and_workflow(tmp_path: Path) -> None:
     chat_service = MagicMock()
     chat_service.provider = MagicMock()
     chat_service.provider.settings = MagicMock()
@@ -235,6 +236,7 @@ async def test_supervisor_dynamic_routing_and_workflow() -> None:
         planner_service=planner_svc,
         tool_registry=registry,
         tool_router=router,
+        workspace_root=str(tmp_path),
     ).compile()
 
     initial_state = {

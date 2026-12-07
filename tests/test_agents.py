@@ -67,6 +67,7 @@ def test_parse_reviewer_handoff() -> None:
 
 
 @pytest.mark.anyio
+@pytest.mark.usefixtures("isolated_planner_io")
 async def test_planner_agent_run(mock_chat_service: MagicMock) -> None:
     agent = PlannerAgent(mock_chat_service)
     

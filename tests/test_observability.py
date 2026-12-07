@@ -50,7 +50,7 @@ from nakama_kun.utils.telemetry_events import (
 def fresh_collector() -> TelemetryCollector:
     """Return the singleton collector reset to a clean state."""
     collector = TelemetryCollector.get_instance()
-    collector.reset(thread_id="test-obs", workspace_root=os.getcwd())
+    collector.reset(thread_id="test-obs", workspace_root=os.environ["WORKSPACE_ROOT"])
     return collector
 
 

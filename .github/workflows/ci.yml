@@ -20,10 +20,23 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies
-        run: uv sync --group dev
+        run: uv sync --locked --group dev
 
       - name: Run tests
-        run: uv run pytest -q --ignore=tests/Test1 --ignore=tests/Test2
+        run: uv run --locked pytest -q --durations=20 --cov=src/nakama_kun
+
+      - name: Publish coverage baseline
+        if: ${{ !cancelled() }}
+        run: uv run --locked coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check for test residue
+        if: ${{ !cancelled() }}
+        run: |
+          status="$(git status --porcelain --untracked-files=all)"
+          if [[ -n "$status" ]]; then
+            printf '%s\n' "$status"
+            exit 1
+          fi
 
       - name: Ruff check
         run: uv run ruff check .

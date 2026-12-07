@@ -3,10 +3,13 @@ from __future__ import annotations
 import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 from pathlib import Path
+from typing import Any
 import pytest
 from fastapi.testclient import TestClient
+from loguru import logger
 
-from nakama_kun.web.app import app
+from nakama_kun.utils.telemetry import TelemetryCollector
+from nakama_kun.web.app import app, lifespan
 from nakama_kun.web.auth import get_session_token
 from nakama_kun.web.service_wiring import get_web_context, pending_approvals
 from nakama_kun.safety.models import FileChangeProposal
@@ -128,3 +131,37 @@ async def test_web_approval_provider_reject(client: TestClient, valid_token: str
         approved = await approval_task
         assert approved is False
         assert len(pending_approvals) == 0
+
+
+@pytest.fixture
+def recorded_logs(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Swap the telemetry sink for a recorder so tests see exactly what the app attaches."""
+    records: list[str] = []
+
+    def record(message: Any) -> None:
+        records.append(message.record["message"])
+
+    monkeypatch.setattr(TelemetryCollector, "handle_log_record", record)
+    return records
+
+
+def test_telemetry_sink_attached_only_while_app_runs(recorded_logs: list[str]) -> None:
+    """The app lifespan attaches the telemetry sink on startup and removes it on shutdown."""
+    logger.info("before startup")
+    with TestClient(app):
+        logger.info("while running")
+    logger.info("after shutdown")
+
+    assert recorded_logs == ["while running"]
+
+
+@pytest.mark.anyio
+async def test_telemetry_sink_removed_when_lifespan_body_raises(recorded_logs: list[str]) -> None:
+    """Shutdown detaches the telemetry sink even when the serving phase raises."""
+    with pytest.raises(RuntimeError, match="serving failed"):
+        async with lifespan(app):
+            logger.info("while running")
+            raise RuntimeError("serving failed")
+    logger.info("after shutdown")
+
+    assert recorded_logs == ["while running"]

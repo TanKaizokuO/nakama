@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -250,7 +251,9 @@ async def test_final_response_node(mock_chat_service: MagicMock) -> None:
     assert result["status"] == "done"
 
 
-def test_build_agent_graph(mock_chat_service: MagicMock, mock_planner_service: MagicMock) -> None:
+def test_build_agent_graph(
+    mock_chat_service: MagicMock, mock_planner_service: MagicMock, tmp_path: Path
+) -> None:
     """Verify the stategraph workflow compiles successfully with verifier node."""
     registry = MagicMock(spec=ToolRegistry)
     router = MagicMock(spec=ToolRouter)
@@ -260,7 +263,7 @@ def test_build_agent_graph(mock_chat_service: MagicMock, mock_planner_service: M
         planner_service=mock_planner_service,
         tool_registry=registry,
         tool_router=router,
-        workspace_root="/tmp/test_workspace",
+        workspace_root=str(tmp_path),
     )
     compiled = graph.compile()
     assert compiled is not None

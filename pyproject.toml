@@ -40,9 +40,22 @@ packages = ["src/nakama_kun"]
 dev = [
     "pytest>=8.0.0",
     "pytest-cov>=5.0.0",
+    "pytest-timeout>=2.3.0",
     "ruff>=0.4.0",
     "mypy>=1.10.0",
 ]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+timeout = 60
+markers = ["slow(reason): test expected to take more than 10 seconds"]
+
+[tool.coverage.run]
+source = ["src/nakama_kun"]
+
+[tool.coverage.report]
+# Baseline measured on hardening/t01: 69.6% (3624 of 11928 statements missed); floor is one point lower.
+fail_under = 69
 
 [tool.ruff]
 target-version = "py312"

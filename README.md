@@ -468,12 +468,18 @@ We use **Pytest** for checking graph routing, guardrails, and agent behaviors.
 
 ### Run Tests
 ```bash
-# Execute unit and integration tests (excluding calculator templates)
-uv run python -m pytest --ignore=tests/Test1 --ignore=tests/Test2
+# Install locked dev dependencies and run the project suite
+uv sync --locked --group dev
+uv run pytest
 
 # Run specific safety guardrail regression tests
 uv run python -m pytest tests/test_retrieval_safety.py tests/test_early_stop.py
 ```
+
+Run `uv run pytest --durations=20 --cov=src/nakama_kun` for durations and
+statement coverage (measured baseline 69.6%; `fail_under = 69` in `pyproject.toml`, one point lower). Tests time out after 60 seconds. Keep tests below 10 seconds
+unless the behavior requires it; mark exceptions with `@pytest.mark.slow(reason="…")`.
+Calculator demos live in `examples/` and can be tested individually as shown in their READMEs.
 
 ### Code Quality Tools
 Before opening pull requests, please run formatters and checkers:

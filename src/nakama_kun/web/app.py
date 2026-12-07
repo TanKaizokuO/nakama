@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
@@ -33,10 +34,23 @@ from nakama_kun.web.service_wiring import (
     pending_approvals,
 )
 
+@contextlib.asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    """Attach the telemetry log sink for the app's lifetime and detach it on shutdown."""
+    from nakama_kun.utils.telemetry import TelemetryCollector
+
+    sink_id = logger.add(TelemetryCollector.handle_log_record, level="INFO")
+    try:
+        yield
+    finally:
+        logger.remove(sink_id)
+
+
 app = FastAPI(
     title="Nakama-kun Web Interface",
     description="Exposes Nakama-kun CLI capabilities in a premium web dashboard.",
     version="1.0.0",
+    lifespan=lifespan,
 )
 
 # Allow CORS for development environments
@@ -47,12 +61,6 @@ app.add_middleware(
     allow_headers=["*"],
     allow_methods=["*"],
 )
-
-
-@app.on_event("startup")
-def startup_event() -> None:
-    from nakama_kun.utils.telemetry import TelemetryCollector
-    logger.add(TelemetryCollector.handle_log_record, level="INFO")
 
 
 class PromptRequest(BaseModel):

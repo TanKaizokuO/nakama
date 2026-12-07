@@ -1,3 +1,4 @@
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -15,7 +16,7 @@ from nakama_kun.orchestration.verification import (
 )
 
 
-def test_evidence_store_basic_build() -> None:
+def test_evidence_store_basic_build(tmp_path: Path) -> None:
     mock_plan = Plan(
         goal_summary="Summary of goal",
         targets=["test.py"],
@@ -83,7 +84,7 @@ def test_evidence_store_basic_build() -> None:
         "status": "reviewing",
     }
 
-    store = build_evidence_store(state, mock_report, "/tmp/workspace")
+    store = build_evidence_store(state, mock_report, str(tmp_path))
     assert isinstance(store, EvidenceStore)
 
     # 1. Tool outputs verified
@@ -121,8 +122,8 @@ def test_evidence_store_basic_build() -> None:
 
 
 @pytest.mark.anyio
-async def test_verifier_node_populates_evidence_store() -> None:
-    verifier_node = make_verifier_node(workspace_root="/tmp/workspace")
+async def test_verifier_node_populates_evidence_store(tmp_path: Path) -> None:
+    verifier_node = make_verifier_node(workspace_root=str(tmp_path))
     state: AgentState = {
         "goal": "Write python file",
         "plan": None,

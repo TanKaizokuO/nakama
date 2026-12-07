@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -26,8 +27,8 @@ def mock_chat_service() -> MagicMock:
 
 
 @pytest.mark.anyio
-async def test_retriever_agent_execution(mock_chat_service: MagicMock) -> None:
-    agent = RetrieverAgent(chat_service=mock_chat_service, workspace_root="/tmp")
+async def test_retriever_agent_execution(mock_chat_service: MagicMock, tmp_path: Path) -> None:
+    agent = RetrieverAgent(chat_service=mock_chat_service, workspace_root=str(tmp_path))
     assert agent.name == "RetrieverAgent"
     assert agent.role == "retriever"
 
@@ -177,7 +178,8 @@ async def test_test_agent_failing_tests(mock_chat_service: MagicMock) -> None:
 
 
 @pytest.mark.anyio
-async def test_retrieval_testing_workflow_integration(mock_chat_service: MagicMock) -> None:
+@pytest.mark.usefixtures("isolated_planner_io")
+async def test_retrieval_testing_workflow_integration(mock_chat_service: MagicMock, tmp_path: Path) -> None:
     planner_service = MagicMock()
     registry = MagicMock(spec=ToolRegistry)
     registry.all_schemas.return_value = []
@@ -188,7 +190,7 @@ async def test_retrieval_testing_workflow_integration(mock_chat_service: MagicMo
         planner_service=planner_service,
         tool_registry=registry,
         tool_router=router,
-        workspace_root="/tmp",
+        workspace_root=str(tmp_path),
     ).compile()
 
     # Stub the mock responses so it goes from Planner to Retriever to Coder to Tester to Verifier to Reviewer

@@ -13,7 +13,7 @@ class WorkspaceContextBuilder:
     """Orchestrates scanning and analysis to construct a concise Markdown context summary."""
 
     def __init__(self, workspace_root: str | Path | None = None) -> None:
-        self.workspace_root = Path(workspace_root or os.getcwd()).resolve()
+        self.workspace_root = Path(workspace_root or os.environ.get("WORKSPACE_ROOT") or os.getcwd()).resolve()
         self.scanner = DirectoryScanner(self.workspace_root)
         self.analyzer = WorkspaceAnalyzer(self.workspace_root)
 

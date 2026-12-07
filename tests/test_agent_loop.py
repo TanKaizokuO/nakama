@@ -14,6 +14,7 @@ Covers:
 from __future__ import annotations
 
 import asyncio
+import os
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -75,7 +76,13 @@ def _build_agent_mode(chat_service: Any, registry: ToolRegistry | None = None) -
         registry = ToolRegistry()
         registry.register(_EchoTool())
 
-    return AgentMode(chat_service=chat_service, tool_registry=registry)
+    # AgentMode defaults to the process cwd; pin it to the per-test workspace so
+    # telemetry and safety state never land in the repository.
+    return AgentMode(
+        chat_service=chat_service,
+        tool_registry=registry,
+        workspace_root=os.environ["WORKSPACE_ROOT"],
+    )
 
 
 # ---------------------------------------------------------------------------

@@ -36,7 +36,7 @@ Tests are written using **pytest**. To run them:
 
 ```bash
 # From the project root directory
-pytest tests/Test2/ -v
+uv run pytest examples/Test2/ -v
 ```
 
 All tests should pass successfully (17 tests covering normal cases, negative numbers, floats, zero operands, and division by zero).

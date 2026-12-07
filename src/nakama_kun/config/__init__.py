@@ -35,6 +35,11 @@ def find_env_file() -> str:
     import os
     from pathlib import Path
 
+    # NAKAMA_ENV_FILE pins the .env path; a missing path disables loading. Unset keeps discovery.
+    explicit = os.environ.get("NAKAMA_ENV_FILE")
+    if explicit:
+        return explicit
+
     # 1. Search upwards from Current Working Directory
     cwd = Path(os.getcwd()).resolve()
     for parent in [cwd] + list(cwd.parents):

@@ -166,7 +166,8 @@ class TelemetryCollector:
         self.completed_nodes: list[str] = []
         self.pending_nodes: list[str] = []
 
-        self.workspace_root: str = os.getcwd()
+        # WORKSPACE_ROOT matches mcp/auth.py; unset keeps the cwd default.
+        self.workspace_root: str = os.environ.get("WORKSPACE_ROOT") or os.getcwd()
         self.total_files: int = 0
         self.files_touched: list[str] = []
         self.files_targeted: list[str] = []

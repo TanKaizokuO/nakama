@@ -420,9 +420,11 @@ def _synthetic_case(
 def test_a_network_attempt_inside_a_tool_is_denied_and_fails_the_case(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, current_revision: runner.Revision
 ) -> None:
-    attempt = "python -c \"import socket; socket.create_connection(('93.184.216.34', 80), timeout=2)\""
-    script = scripts.Script([("run_command", {"cmd": attempt})], "Tried to reach the network.")
+    script = scripts.Script([("run_command", {"cmd": "python probe.py"})], "Tried to reach the network.")
     case = _synthetic_case(tmp_path, monkeypatch, script)
+    (tmp_path / "fixtures" / "syn" / "workspace" / "probe.py").write_text(
+        "import socket\nsocket.create_connection(('93.184.216.34', 80), timeout=2)\n", encoding="utf-8"
+    )
     result = runner.run_case(case, current_revision, "auto", tmp_path / "work")
     assert result["network_attempts"] >= 1
     assert result["passed"] is False

@@ -230,9 +230,10 @@ class TestRunCommandTool:
 
     @pytest.mark.anyio
     async def test_timeout_raises_command_timeout_error(self, tmp_path: Path) -> None:
+        (tmp_path / "nap.py").write_text("import time\ntime.sleep(30)\n")
         tool = RunCommandTool(cwd=str(tmp_path))
         with pytest.raises(CommandTimeoutError):
-            await tool.execute(cmd="python -c 'import time; time.sleep(30)'", timeout=1)
+            await tool.execute(cmd="python nap.py", timeout=1)
 
     @pytest.mark.anyio
     async def test_result_keeps_stdout_stderr_and_exit_code(self, tmp_path: Path) -> None:

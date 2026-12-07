@@ -7,13 +7,13 @@ Nakama-kun manages settings using `pydantic-settings`. Config values are resolve
 ## 1. Environment Variables and Settings Classes
 
 ### A. AI Integration Configuration (`AISettings`)
-Declared in [config.py](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/ai/config.py):
+Declared in [config.py](../src/nakama_kun/ai/config.py):
 - **`OPENROUTER_API_KEY`** (SecretStr, required for AI modes): OpenRouter API gateway authorization token.
 - **`OPENROUTER_MODEL`** (string, default: `openai/gpt-5`): Model alias or full openrouter identifier.
 - **`OPENROUTER_BASE_URL`** (string, default: `https://openrouter.ai/api/v1`): Endpoint target.
 
 ### B. RAG System Configuration (`RAGSettings`)
-Declared in [rag.py](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/config/rag.py):
+Declared in [rag.py](../src/nakama_kun/config/rag.py):
 - **`RAG_ENABLED`** (boolean, default: `True`): Toggles RAG indexing and search.
 - **`RAG_DB_PATH`** (string, default: `.rag`): Directory of persistent vector store data.
 - **`RAG_EMBEDDING_PROVIDER`** (string, default: `local`): `local` (BGE-M3 or ONNX fallback), `openai` or `openrouter`.
@@ -22,13 +22,13 @@ Declared in [rag.py](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/con
 - **`RAG_CHUNK_SIZE_LINES`** / **`RAG_CHUNK_OVERLAP_LINES`**: Legacy metrics (replaced by character bounds 800-1200 / 100-200 overlap).
 
 ### C. Experience Memory Configuration (`MemorySettings`)
-Declared in [memory.py](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/config/memory.py):
+Declared in [memory.py](../src/nakama_kun/config/memory.py):
 - **`MEMORY_ENABLED`** (boolean, default: `True`): Toggles local experience collection.
 - **`MEMORY_DB_PATH`** (string, default: `nakama_memory.db`): Path to the SQLite experience database.
 - **`MEMORY_VECTOR_DB_PATH`** (string, default: `.nakama_memory_vectors`): Path to semantic memory vectors database.
 
 ### D. Model Context Protocol (MCP) Configuration (`MCPSettings`)
-Declared in [mcp.py](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/config/mcp.py):
+Declared in [mcp.py](../src/nakama_kun/config/mcp.py):
 - **`MCP_CONFIG_PATH`** (string, default: `mcp_config.json`): Persistent stdio server definition file.
 - **`MCP_SERVERS_JSON`** (string, optional): Stringified JSON specifying baseline stdio servers.
 

@@ -1,6 +1,7 @@
 # Secrets & credentials — NEVER commit these
 .env
 .env.*
+!.env.example
 *.key
 *.pem
 secrets/
@@ -33,6 +34,12 @@ pip-wheel-metadata/
 *.swp
 *.swo
 *~
+
+# Local agent and frontend tooling
+.omp/
+.claude/
+CLAUDE.md
+node_modules/
 
 # Testing & coverage
 .pytest_cache/
@@ -74,7 +81,6 @@ logs/
 /*_report*.md
 /*_report*.txt
 /*_full_text.txt
-
 
 # Benchmark: local replay runs are not committed; only the pinned baseline is.
 bench/results/*

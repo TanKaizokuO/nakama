@@ -30,7 +30,7 @@ graph TD
 ```
 
 ### A. Provider Telemetry
-Managed inside `ChatService` (refer to [chat_service.py](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/ai/services/chat_service.py)):
+Managed inside `ChatService` (refer to [chat_service.py](../src/nakama_kun/ai/services/chat_service.py)):
 - **Latency**: Measures roundtrip generation time in seconds.
 - **Token Tracking**: Logs exact token usage counts:
   - `prompt_tokens`: Tokens sent in the system/user payload.
@@ -38,7 +38,7 @@ Managed inside `ChatService` (refer to [chat_service.py](file:///home/tankaizoku
   - `total_tokens`: Total usage cost.
 
 ### B. Sub-Agent Execution Metrics
-Managed inside `BaseAgent.run()` (refer to [base.py](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/agents/base.py)):
+Managed inside `BaseAgent.run()` (refer to [base.py](../src/nakama_kun/agents/base.py)):
 - Tracks agent execution durations:
   ```python
   metrics[self.name] = {
@@ -49,7 +49,7 @@ Managed inside `BaseAgent.run()` (refer to [base.py](file:///home/tankaizokuo/Co
 - These metrics accumulate in `AgentState.agent_metrics` across the LangGraph execution.
 
 ### C. Supervisor Telemetry
-Managed inside `SupervisorAgent.plan()` (refer to [supervisor.py](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/agents/supervisor.py)):
+Managed inside `SupervisorAgent.plan()` (refer to [supervisor.py](../src/nakama_kun/agents/supervisor.py)):
 - Rebuilds running execution statistics on every cycle:
   - **`agent_utilization`**: Count of node invocations per agent.
   - **`task_latency`**: Array of latency durations recorded by each node execution.

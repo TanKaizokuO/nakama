@@ -6,7 +6,7 @@ Nakama-kun integrates a local, persistent memory system. It captures successes, 
 
 ## 1. Persistence Layer Architecture
 
-Memory is backed by a local SQLite database (`nakama_memory.db`) managed via `SQLiteMemoryStore` (refer to [sqlite_store.py](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/memory/sqlite_store.py)):
+Memory is backed by a local SQLite database (`nakama_memory.db`) managed via `SQLiteMemoryStore` (refer to [sqlite_store.py](../src/nakama_kun/memory/sqlite_store.py)):
 
 ```mermaid
 erDiagram
@@ -56,7 +56,7 @@ erDiagram
 ## 3. Experience Injection in Planning
 
 When the `PlannerAgent` decomposes a new goal:
-1. **Semantic Querying**: The `ExperienceRetriever` matches the user's current goal against the stored SQLite successes and failures (refer to [planner.py](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/agents/planner.py)).
+1. **Semantic Querying**: The `ExperienceRetriever` matches the user's current goal against the stored SQLite successes and failures (refer to [planner.py](../src/nakama_kun/agents/planner.py)).
 2. **Context Compilation**:
    - Matches are processed by `ExperienceAwarePlanner` to format a `Past Experiences` prompt context block.
    - It lists successful plans that solved similar goals.

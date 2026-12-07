@@ -6,7 +6,7 @@ Nakama-kun operates with strong guardrails designed to protect the host filesyst
 
 ## 1. Directory and Path Escape Containment
 
-The primary boundary check is `assert_within_workspace` (defined in [safety.py](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/tools/safety.py) or imported by tools):
+The primary boundary check is `assert_within_workspace` (defined in [safety.py](../src/nakama_kun/tools/safety.py) or imported by tools):
 
 - **Mechanism**: Resolves both the workspace root and the target file path using absolute, symlink-free representation (`Path.resolve()`).
 - **Enforcement**: It checks if the target path is a sub-path of the workspace root:
@@ -31,12 +31,13 @@ The primary boundary check is `assert_within_workspace` (defined in [safety.py](
 
 ## 2. Interactive File Modification Controls
 
-All file modifications (creations, edits, deletions) proposed by the agent route through [SafetyManager](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/safety/manager.py):
+All file modifications (creations, edits, deletions) proposed by the agent route through [SafetyManager](../src/nakama_kun/safety/manager.py):
 
 1. **Proposal Generation**: The manager reads original contents, accepts proposed changes, and generates a **Unified Diff** using `difflib.unified_diff`.
 2. **Human-in-the-Loop Approval**:
-   - **CLI Mode**: [TerminalApprovalProvider](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/safety/terminal.py) renders the unified diff using Rich `Syntax` syntax highlighting, and prompts the user using `questionary.confirm()`.
-   - **Web UI Mode**: [WebApprovalProvider](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/web/service_wiring.py) publishes the diff to all connected WebSockets and halts execution using `asyncio.Event.wait()`. The background thread is unblocked only when the operator triggers the `/api/approvals/{id}/approve` endpoint.
+   - **CLI Mode**: [TerminalApprovalProvider](../src/nakama_kun/safety/terminal.py) renders the unified diff using Rich `Syntax` syntax highlighting, and prompts the user using `questionary.confirm()`.
+   - **Web UI Mode**: [WebApprovalProvider](../src/nakama_kun/web/service_wiring.py) publishes the diff to all connected WebSockets and halts execution using `asyncio.Event.wait()`. The background thread is unblocked only when the operator triggers the `/api/approvals/{id}/approve` endpoint.
+   - **Telegram `/agent`**: The user who started the task approves or rejects each proposed write via buttons in its chat. An expired or undeliverable prompt rejects the write.
 3. **Fail-closed writes**: `write_file` requires **both** a `SafetyManager` and an `ApprovalProvider`. If either is missing it refuses the write and returns an error naming the missing dependency; there is no unapproved fallback. A rejected approval, or an approval provider that raises, also refuses the write, and the file and its parent directories are left unchanged. Registries built without these dependencies (for example `build_default_registry()` with no arguments) can read and search but cannot write.
 4. **Rollback Logging**: The `SafetyManager` keeps a history stack (`self.history`). If a validation failure is encountered, the supervisor or operator can execute `rollback_last()` or `rollback_all()`, which deletes created files and restores modified files to their original states.
 
@@ -60,7 +61,7 @@ boundary and the unsupported command forms are in [SECURITY.md](SECURITY.md).
 
 ## 4. Model Context Protocol (MCP) Safety
 
-External MCP server tools are adapted into the agent registry via `MCPToolAdapter`. Because they resolve through the [ToolRouter](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/tools/router.py), they are bound by the same safety restrictions:
+External MCP server tools are adapted into the agent registry via `MCPToolAdapter`. Because they resolve through the [ToolRouter](../src/nakama_kun/tools/router.py), they are bound by the same safety restrictions:
 - All MCP tools that request file writes or run commands trigger the same verification and human-approval hooks.
 - MCP client runtimes execute inside separate subprocess channels, isolating execution context.
 
@@ -68,7 +69,7 @@ External MCP server tools are adapted into the agent registry via `MCPToolAdapte
 
 ## 5. Security Agent Verification
 
-The cognitive verification workflow triggers [SecurityAgent](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/agents/security.py) checks before final review:
+The cognitive verification workflow triggers [SecurityAgent](../src/nakama_kun/agents/security.py) checks before final review:
 - **Secret Detection**: Scans proposed files for regex credentials (API keys, passwords, private keys).
 - **Destructive Command Audit**: Scans execution logs to identify dangerous shell patterns (e.g. `rm -rf /`, `chmod 777`, piped downloads).
 

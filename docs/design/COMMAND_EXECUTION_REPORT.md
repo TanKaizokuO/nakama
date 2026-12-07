@@ -56,7 +56,7 @@ To resolve the loss of stdout/stderr on exit code failures, `RunCommandTool` now
 ## Part 3: Verification & Test Results
 
 The new consistent command semantics have been validated using unit and integration tests:
-- **Test Suite**: [test_run_command_semantics.py](file:///home/tankaizokuo/Code/TanClaw/tests/test_run_command_semantics.py)
+- **Test Suite**: [test_run_command_semantics.py](file://~/Code/TanClaw/tests/test_run_command_semantics.py)
   - `test_run_command_success_json`: Verifies successful commands return correct JSON with exit code 0, success=True, and stdout.
   - `test_run_command_failing_json`: Verifies failing commands return correct JSON with the non-zero exit code, success=False, and stderr.
   - `test_run_command_chained_json`: Verifies chained commands correctly propagate final exit codes and mixed stdout/stderr.

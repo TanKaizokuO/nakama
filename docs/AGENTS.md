@@ -8,14 +8,14 @@ Nakama-kun coordinates work using a crew of specialized sub-agents. This documen
 
 | Agent Class | Module Path | Graph Node name | Role | Primary Responsibility |
 | :--- | :--- | :--- | :--- | :--- |
-| **SupervisorAgent** | [supervisor.py](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/agents/supervisor.py) | `supervisor_agent_node` | `supervisor` | Dynamically decomposes user tasks and schedules other agents. |
-| **PlannerAgent** | [planner.py](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/agents/planner.py) | `planner_agent_node` | `planner` | Formulates plans, incorporating RAG context and memory. |
-| **RetrieverAgent** | [retriever.py](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/agents/retriever.py) | `retriever_agent_node` | `retriever` | Gathers context, performs codebase searches, and queries dependencies. |
-| **CoderAgent** | [coder.py](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/agents/coder.py) | `coder_agent_node` | `coder` | Runs the workspace tool-execution loop to apply proposed edits. |
-| **TestAgent** | [test_agent.py](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/agents/test_agent.py) | `test_agent_node` | `tester` | Generates, runs, and repairs tests (`pytest`). |
-| **SecurityAgent** | [security.py](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/agents/security.py) | `security_agent_node` | `security` | Audits credentials, unsafe shell commands, and packages. |
-| **VerifierAgent** | [verifier.py](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/agents/verifier.py) | `verifier_agent_node` | `verifier` | Compiles disk facts into structured `VerificationReport`s. |
-| **ReviewerAgent** | [reviewer.py](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/agents/reviewer.py) | `reviewer_agent_node` | `reviewer` | Evaluates outcomes, verifies completion, and handles rejections. |
+| **SupervisorAgent** | [supervisor.py](../src/nakama_kun/agents/supervisor.py) | `supervisor_agent_node` | `supervisor` | Dynamically decomposes user tasks and schedules other agents. |
+| **PlannerAgent** | [planner.py](../src/nakama_kun/agents/planner.py) | `planner_agent_node` | `planner` | Formulates plans, incorporating RAG context and memory. |
+| **RetrieverAgent** | [retriever.py](../src/nakama_kun/agents/retriever.py) | `retriever_agent_node` | `retriever` | Gathers context, performs codebase searches, and queries dependencies. |
+| **CoderAgent** | [coder.py](../src/nakama_kun/agents/coder.py) | `coder_agent_node` | `coder` | Runs the workspace tool-execution loop to apply proposed edits. |
+| **TestAgent** | [test_agent.py](../src/nakama_kun/agents/test_agent.py) | `test_agent_node` | `tester` | Generates, runs, and repairs tests (`pytest`). |
+| **SecurityAgent** | [security.py](../src/nakama_kun/agents/security.py) | `security_agent_node` | `security` | Audits credentials, unsafe shell commands, and packages. |
+| **VerifierAgent** | [verifier.py](../src/nakama_kun/agents/verifier.py) | `verifier_agent_node` | `verifier` | Compiles disk facts into structured `VerificationReport`s. |
+| **ReviewerAgent** | [reviewer.py](../src/nakama_kun/agents/reviewer.py) | `reviewer_agent_node` | `reviewer` | Evaluates outcomes, verifies completion, and handles rejections. |
 
 ---
 

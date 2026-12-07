@@ -7,12 +7,12 @@ This document analyzes the planner's retry/replanning behavior in `nakama_kun`, 
 ## Part 1: Tracing and Analysis
 
 ### 1. Planner Retry Logic
-The orchestrator graph is structured using LangGraph (defined in [workflow.py](file:///home/tankaizokuo/Code/TanClaw/src/nakama_kun/orchestration/workflow.py)):
+The orchestrator graph is structured using LangGraph (defined in [workflow.py](file://~/Code/TanClaw/src/nakama_kun/orchestration/workflow.py)):
 - **Graph Nodes**: `planner` -> `executor` -> `verifier` -> `reviewer` -> conditional edge.
 - **Conditional Routing**: The `route_after_review` function evaluates the state after the Reviewer Node finishes:
   - If `reviewer_feedback` is `None`, it routes to the `final_response` node (successful completion).
   - If `reviewer_feedback` is present, it checks if `retry_count` is less than 3. If so, it routes back to `planner` (creating a loop).
-- **Planner Node**: The planner node `planner_node` (defined in [nodes.py](file:///home/tankaizokuo/Code/TanClaw/src/nakama_kun/orchestration/nodes.py)) receives the state:
+- **Planner Node**: The planner node `planner_node` (defined in [nodes.py](file://~/Code/TanClaw/src/nakama_kun/orchestration/nodes.py)) receives the state:
   - If `reviewer_feedback` is present, it constructs a prompt containing the feedback and increments `retry_count`.
   - It then calls `PlannerService.plan(prompt)`.
 

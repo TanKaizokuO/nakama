@@ -6,7 +6,7 @@ Nakama-kun is built on a **multi-interface** design: a terminal-first command li
 
 ## 1. Interaction Topology
 
-The navigation hierarchy is managed by the central [Router](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/core/router.py) and [CLIMode](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/modes/cli_mode.py) orchestrator:
+The navigation hierarchy is managed by the central [Router](../src/nakama_kun/core/router.py) and [CLIMode](../src/nakama_kun/modes/cli_mode.py) orchestrator:
 
 ```
                             [main.py Entry]
@@ -40,13 +40,13 @@ Central colors and theme styling are defined in `src/nakama_kun/core/constants.p
 - **Warning / Alert**: Yellow (`yellow`)
 - **Error / Failure**: Bright Red (`bright_red`)
 
-Interactive Questionary select menus use a custom style sheet defined in [menus.py](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/ui/menus.py):
+Interactive Questionary select menus use a custom style sheet defined in [menus.py](../src/nakama_kun/ui/menus.py):
 - `pointer`: Bold magenta arrow (`❯`)
 - `highlighted`: Magenta background selection
 - `selected`: Green confirmation badge
 
 ### Mode Switching & Navigation
-Modes inherit from `BaseMode` in [base.py](file:///home/tankaizokuo/Code/Nakama-Kun/src/nakama_kun/modes/base.py):
+Modes inherit from `BaseMode` in [base.py](../src/nakama_kun/modes/base.py):
 - Navigation intents are communicated back to the router using the `NavSignal` enum:
   - `NavSignal.CONTINUE`: Stay in active mode loop.
   - `NavSignal.BACK`: Return to parent/previous menu level.

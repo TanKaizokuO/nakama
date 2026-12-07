@@ -7,14 +7,21 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from nakama_kun.safety.manager import SafetyManager
+from nakama_kun.safety.models import AutoApprovalProvider
 from nakama_kun.safety.terminal import TerminalApprovalProvider
 from nakama_kun.tools.core.write_file import WriteFileTool
+
+
+def _approved_tool(root: Path) -> WriteFileTool:
+    return WriteFileTool(
+        str(root), safety_manager=SafetyManager(root), approval_provider=AutoApprovalProvider(True)
+    )
 
 
 @pytest.mark.anyio
 async def test_write_file_create(tmp_path: Path) -> None:
     """Verify write_file creates a new file successfully."""
-    tool = WriteFileTool(str(tmp_path))
+    tool = _approved_tool(tmp_path)
     target = tmp_path / "new_file.txt"
     
     # Catch warnings to ensure no RuntimeWarning about unawaited coroutine is raised
@@ -38,7 +45,7 @@ async def test_write_file_create(tmp_path: Path) -> None:
 @pytest.mark.anyio
 async def test_write_file_modify(tmp_path: Path) -> None:
     """Verify write_file modifies an existing file successfully."""
-    tool = WriteFileTool(str(tmp_path))
+    tool = _approved_tool(tmp_path)
     target = tmp_path / "exist.txt"
     target.write_text("initial content", encoding="utf-8")
     
@@ -59,7 +66,7 @@ async def test_write_file_modify(tmp_path: Path) -> None:
 @pytest.mark.anyio
 async def test_write_file_overwrite(tmp_path: Path) -> None:
     """Verify write_file overwrites a file successfully."""
-    tool = WriteFileTool(str(tmp_path))
+    tool = _approved_tool(tmp_path)
     target = tmp_path / "overwrite_test.txt"
     target.write_text("old text", encoding="utf-8")
     
@@ -80,7 +87,7 @@ async def test_write_file_overwrite(tmp_path: Path) -> None:
 @pytest.mark.anyio
 async def test_write_file_nested_dir(tmp_path: Path) -> None:
     """Verify write_file creates parent directories if they don't exist."""
-    tool = WriteFileTool(str(tmp_path))
+    tool = _approved_tool(tmp_path)
     target = tmp_path / "nested" / "dir" / "structure" / "file.txt"
     
     with warnings.catch_warnings(record=True) as caught_warnings:

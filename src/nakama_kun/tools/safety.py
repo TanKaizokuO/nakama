@@ -43,3 +43,16 @@ def assert_within_workspace(path: str | Path, workspace_root: str | Path) -> Pat
         ) from None
 
     return resolved
+
+
+def is_within_workspace(path: str | Path, workspace_root: str | Path) -> bool:
+    """Return ``True`` if *path* resolves (following symlinks) inside *workspace_root*.
+
+    Non-raising form of :func:`assert_within_workspace` for filtering walk
+    candidates: a symlink whose target lies outside the root yields ``False``.
+    """
+    try:
+        assert_within_workspace(path, workspace_root)
+    except (PathEscapeError, OSError, RuntimeError):
+        return False
+    return True

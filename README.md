@@ -491,6 +491,12 @@ uv run ruff check src/
 uv run mypy src/
 ```
 
+### Repository Hygiene
+Do not commit runtime output: telemetry (`*.jsonl`), vector stores (`.rag/`, `.nakama_rag/`),
+SQLite databases, logs, caches, or generated reports. Files over 1 MiB are rejected too.
+`scripts/check_repo_artifacts.py` runs in CI and reads only tracked-file metadata. The pinned
+benchmark baseline in `bench/results/08cb770/` is the only allowed exception.
+
 ---
 
 ## 📄 License

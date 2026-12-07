@@ -25,6 +25,9 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked --group dev
 
+      - name: Check tracked files for runtime output and oversized blobs
+        run: uv run --locked python scripts/check_repo_artifacts.py
+
       - name: Run tests
         run: uv run --locked pytest -q --durations=20 --cov=src/nakama_kun
 

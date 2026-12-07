@@ -77,6 +77,8 @@ graph TD
 * Build a local tray application/widget displaying agent states, task queues, and human-in-the-loop approvals.
 
 ### Phase 14: Dynamic Budget & Planning Constraints
+* Done (H2.4, issue #11): one per-task wall-clock, token and tool-call budget enforced at model and tool boundaries, with distinct `budget_exhausted:*` and `stalled` outcomes. See [`orchestration/budget.py`](../src/nakama_kun/orchestration/budget.py) and the README "Task Budgets" section.
+* Remaining: cost (currency) limits, user-set limits per goal, and dynamic sub-agent pruning below.
 * Add token/cost constraints to the `SupervisorAgent` planner. Users will be able to set a hard limit (e.g., "Do not exceed $1.00 or 50k tokens on this goal").
 * Implement dynamic sub-agent pruning: if a task is simple, bypass Coder/Verifier iterations and respond instantly.
 

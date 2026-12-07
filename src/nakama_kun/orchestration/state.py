@@ -11,6 +11,7 @@ from nakama_kun.agents.models import (
 )
 from nakama_kun.ai.models.message import Message
 from nakama_kun.ai.models.plan import Plan
+from nakama_kun.orchestration.budget import TaskBudget
 from nakama_kun.orchestration.evidence import EvidenceSnapshot, EvidenceStore
 from nakama_kun.orchestration.task_classifier import TaskType
 from nakama_kun.orchestration.verification import VerificationReport
@@ -51,6 +52,11 @@ class AgentState(TypedDict):
 
     # Required artifacts that still need to be created before completion.
     missing_artifacts: list[str]
+
+    # One shared wall-clock/token/tool-call budget for the whole task. The same
+    # object is seen by every node, specialist and retry; a new task gets a new
+    # one. Enforced at model and tool boundaries (orchestration/budget.py).
+    task_budget: TaskBudget | None
 
     # Remaining repository-exploration budget before delivery becomes mandatory.
     research_budget_remaining: int

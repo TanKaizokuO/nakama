@@ -390,3 +390,64 @@ class TestToolRouter:
         result = await router.dispatch("broken", {})
         assert not result.success
         assert "internal boom" in (result.error or "")
+
+
+# ---------------------------------------------------------------------------
+# ToolRouter under a task budget (issue #11)
+# ---------------------------------------------------------------------------
+
+
+class TestToolRouterBudget:
+    @pytest.mark.anyio
+    async def test_exhausted_budget_never_dispatches(self) -> None:
+        from nakama_kun.orchestration.budget import (
+            BudgetExhausted,
+            TaskBudget,
+            task_budget_scope,
+        )
+
+        executed: list[bool] = []
+
+        class Recorder(_DummyTool):
+            async def execute(self, **kwargs: object) -> ToolResult:
+                executed.append(True)
+                return ToolResult(success=True)
+
+        registry = ToolRegistry()
+        registry.register(Recorder())
+        router = ToolRouter(registry)
+        budget = TaskBudget(max_tool_calls=0)
+        with task_budget_scope(budget), pytest.raises(BudgetExhausted, match="tools"):
+            await router.dispatch("dummy", {})
+        assert executed == []
+        assert budget.tool_calls_attempted == 1
+        assert budget.tool_calls_dispatched == 0
+
+    @pytest.mark.anyio
+    async def test_stalled_tool_returns_promptly_as_stalled(self) -> None:
+        import asyncio
+
+        from nakama_kun.orchestration.budget import (
+            DependencyStalled,
+            TaskBudget,
+            task_budget_scope,
+        )
+
+        class Sleeper(_DummyTool):
+            async def execute(self, **kwargs: object) -> ToolResult:
+                await asyncio.sleep(3600)
+                return ToolResult(success=True)
+
+        registry = ToolRegistry()
+        registry.register(Sleeper())
+        router = ToolRouter(registry)
+        budget = TaskBudget(max_seconds=0.05)
+        with task_budget_scope(budget), pytest.raises(DependencyStalled):
+            await router.dispatch("dummy", {})
+        assert budget.outcome == "stalled"
+
+    @pytest.mark.anyio
+    async def test_no_budget_keeps_plain_dispatch(self) -> None:
+        registry = ToolRegistry()
+        registry.register(_DummyTool())
+        assert (await ToolRouter(registry).dispatch("dummy", {})).success

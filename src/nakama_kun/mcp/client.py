@@ -9,6 +9,8 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.types import CallToolResult, Tool
 
+from nakama_kun.orchestration.budget import current_budget
+
 
 class MCPClient:
     """Client wrapper managing the stdio lifecycle and session for an MCP server."""
@@ -77,7 +79,13 @@ class MCPClient:
         if self.session is None:
             raise RuntimeError(f"MCP client '{self.name}' is not connected.")
         try:
-            result = await self.session.list_tools()
+            budget = current_budget()
+            if budget is not None:
+                result = await budget.bounded(
+                    self.session.list_tools(), f"mcp '{self.name}' list_tools"
+                )
+            else:
+                result = await self.session.list_tools()
             return list(result.tools)
         except Exception as e:
             logger.error(f"Failed to list tools for MCP server '{self.name}': {e}")
@@ -88,6 +96,14 @@ class MCPClient:
         if self.session is None:
             raise RuntimeError(f"MCP client '{self.name}' is not connected.")
         try:
+            # Under a task budget the call is cancelled at the task deadline and
+            # the task ends as ``stalled`` (BudgetStop is not an Exception).
+            budget = current_budget()
+            if budget is not None:
+                return await budget.bounded(
+                    self.session.call_tool(tool_name, arguments),
+                    f"mcp '{self.name}' tool '{tool_name}'",
+                )
             return await self.session.call_tool(tool_name, arguments)
         except Exception as e:
             logger.error(f"Failed to call tool '{tool_name}' on MCP server '{self.name}': {e}")

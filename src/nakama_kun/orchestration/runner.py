@@ -17,6 +17,7 @@ from typing import Any
 from nakama_kun.ai.models.message import Message
 from nakama_kun.ai.services.chat_service import ChatService
 from nakama_kun.ai.services.planner_service import PlannerService
+from nakama_kun.orchestration.budget import BudgetStop, TaskBudget, task_budget_scope
 from nakama_kun.orchestration.nodes import RESEARCH_THRESHOLD
 from nakama_kun.orchestration.workflow import build_agent_graph
 from nakama_kun.tools import ToolRegistry, ToolRouter
@@ -30,7 +31,9 @@ class AgentRunResult:
     """Structured outcome of one agent run.
 
     ``status`` says only whether the graph ran to its end node
-    (``finished``) or raised (``error``). It is not a verdict on the task.
+    (``finished``), raised (``error``), was refused further work by the task
+    budget (``budget_exhausted:time|tokens|tools``) or had a dependency stall
+    past the deadline (``stalled``). It is not a verdict on the task.
     """
 
     status: str
@@ -40,9 +43,15 @@ class AgentRunResult:
     error: str | None = None
 
 
-def build_initial_state(goal: str, messages: list[Message]) -> dict[str, Any]:
-    """Return the graph's starting state for *goal* with prior *messages*."""
-    return {
+def build_initial_state(
+    goal: str, messages: list[Message], budget: TaskBudget | None = None
+) -> dict[str, Any]:
+    """Return the graph's starting state for *goal* with prior *messages*.
+
+    ``task_budget`` is set only when a budget is given, so the state without
+    one matches the baseline adapter's (pinned revisions predate budgets).
+    """
+    state: dict[str, Any] = {
         "goal": goal,
         "plan": None,
         "required_artifacts": [],
@@ -79,6 +88,9 @@ def build_initial_state(goal: str, messages: list[Message]) -> dict[str, Any]:
             "failure_rates": {},
         },
     }
+    if budget is not None:
+        state["task_budget"] = budget
+    return state
 
 
 def compile_agent_graph(
@@ -103,10 +115,16 @@ async def run_agent_task(
     tool_router: ToolRouter,
     history: list[Message] | None = None,
     thread_id: str | None = None,
+    budget: TaskBudget | None = None,
 ) -> AgentRunResult:
-    """Run *goal* through the compiled graph without any UI."""
+    """Run *goal* through the compiled graph without any UI.
+
+    One :class:`TaskBudget` (fresh per call unless given) caps the whole run;
+    see ``orchestration/budget.py``.
+    """
+    budget = budget or TaskBudget.from_env()
     graph = compile_agent_graph(chat_service, tool_registry, tool_router)
-    state = build_initial_state(goal, history or [])
+    state = build_initial_state(goal, history or [], budget)
     config = {"configurable": {"thread_id": thread_id or str(uuid.uuid4())}}
 
     nodes: list[str] = []
@@ -114,27 +132,39 @@ async def run_agent_task(
     report: str | None = None
     error: str | None = None
     started = time.perf_counter()
+    stopped: BudgetStop | None = None
     try:
-        async for update in graph.astream(state, config=config, stream_mode="updates"):
-            node_name, node_data = next(iter(update.items()))
-            nodes.append(node_name)
-            if not isinstance(node_data, dict):
-                continue
-            if node_name == "final_response" and node_data.get("final_response"):
-                report = node_data["final_response"]
-            for result in node_data.get("tool_results") or []:
-                tool_results.append(result)
+        with task_budget_scope(budget, chat_service):
+            async for update in graph.astream(state, config=config, stream_mode="updates"):
+                node_name, node_data = next(iter(update.items()))
+                nodes.append(node_name)
+                if not isinstance(node_data, dict):
+                    continue
+                if node_name == "final_response" and node_data.get("final_response"):
+                    report = node_data["final_response"]
+                for result in node_data.get("tool_results") or []:
+                    tool_results.append(result)
+    except BudgetStop as stop:
+        # Budget stops are terminal: never a success, never a model-written report.
+        stopped = budget.stop or stop
+        report = budget.stop_report()
+        error = str(stopped)
     except Exception as exc:
         error = f"{type(exc).__name__}: {exc}"
 
+    if stopped is not None:
+        status = stopped.outcome
+    else:
+        status = STATUS_ERROR if error else STATUS_FINISHED
     return AgentRunResult(
-        status=STATUS_ERROR if error else STATUS_FINISHED,
+        status=status,
         report=report,
         evidence={"tool_results": tool_results},
         metrics={
             "nodes": nodes,
             "iterations": len(nodes),
             "wall_seconds": time.perf_counter() - started,
+            "budget": budget.usage_report(),
         },
         error=error,
     )

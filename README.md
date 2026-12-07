@@ -438,6 +438,23 @@ Instead of exploring endlessly after the goal is already met:
 ### 4. MCP Approval Gating
 MCP tool calls can be configured to require explicit user approval before execution, preventing unintended side effects from external tool calls.
 
+### 5. Task Budgets
+Each task gets one budget shared by every node, specialist and retry ([`orchestration/budget.py`](src/nakama_kun/orchestration/budget.py)). It is checked before every model call and every tool dispatch, so an exhausted budget never dispatches the next call.
+
+| Limit | Default | Environment override |
+|---|---|---|
+| Wall clock | 1800 s | `NAKAMA_TASK_MAX_SECONDS` |
+| Tokens | 2,000,000 | `NAKAMA_TASK_MAX_TOKENS` |
+| Tool calls | 200 | `NAKAMA_TASK_MAX_TOOL_CALLS` |
+
+Each model call reserves a prompt estimate plus an output cap (at most 8192 tokens, never more than what is left) and the OpenRouter request is sent with that `max_tokens`. When the provider reports no usage (streams, or the all-zero default), the whole reservation is charged and the run's usage is marked estimated. It is never counted as zero.
+
+A run ends with a distinct status:
+- `budget_exhausted:time`, `budget_exhausted:tokens` or `budget_exhausted:tools`: a preflight check refused new work.
+- `stalled`: a model, tool or MCP call that was dispatched did not answer before the deadline and was cancelled.
+
+Either way the final report says the task is not complete and lists the usage. The wall-clock limit is not a security sandbox.
+
 ---
 
 ## 🗺️ Roadmap

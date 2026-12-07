@@ -16,6 +16,7 @@ from typing import Any
 
 from loguru import logger
 
+from nakama_kun.orchestration.budget import current_budget
 from nakama_kun.orchestration.evidence import (
     WRITE_TOOLS,
     FileFingerprint,
@@ -162,6 +163,9 @@ class ToolRouter:
         Returns:
             A :class:`~nakama_kun.tools.interfaces.ToolResult`.
         """
+        budget = current_budget()
+        if budget is not None:
+            budget.note_tool_attempt()
         tool = self._registry.get(name)  # raises UnknownToolError if missing
         schema = tool.parameters
 
@@ -255,8 +259,16 @@ class ToolRouter:
 
         try:
             import time as _time
+            # Budget boundary: an exhausted task budget raises BudgetStop here,
+            # before execute() is called; a stalled tool is cancelled at the
+            # deadline. BudgetStop is a BaseException, so it ends the task.
+            if budget is not None:
+                budget.begin_tool_call()
             _exec_start = _time.perf_counter()
-            result = await tool.execute(**parsed_args)
+            if budget is not None:
+                result = await budget.bounded(tool.execute(**parsed_args), f"tool '{name}'")
+            else:
+                result = await tool.execute(**parsed_args)
             _exec_latency_ms = (_time.perf_counter() - _exec_start) * 1000.0
             exception_info = "None"
         except Exception as exc:  # noqa: BLE001

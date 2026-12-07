@@ -365,7 +365,14 @@ class AgentMode(BaseMode):
             if rag_context:
                 initial_messages.append(Message(role="system", content=rag_context))
 
-        initial_state = build_initial_state(user_task, initial_messages)
+        from nakama_kun.orchestration.budget import (
+            BudgetStop,
+            TaskBudget,
+            task_budget_scope,
+        )
+
+        task_budget = TaskBudget.from_env()
+        initial_state = build_initial_state(user_task, initial_messages, task_budget)
 
         history.append(Message(role="user", content=user_task))
 
@@ -659,6 +666,8 @@ class AgentMode(BaseMode):
         # ── Streaming execution + Live TUI ─────────────────────────────
         is_test = "PYTEST_CURRENT_TEST" in os.environ or not console.is_terminal
 
+        budget_scope = contextlib.ExitStack()
+        budget_scope.enter_context(task_budget_scope(task_budget, self._chat_service))
         try:
             if is_test:
                 try:
@@ -765,7 +774,18 @@ class AgentMode(BaseMode):
                 # ── Exit alternate screen cleanly before questionary prompt ──
                 console.clear()
 
+        except BudgetStop:
+            # Terminal budget outcome: report it, never the model's own claim.
+            drain_telemetry_queue()
+            outcome = task_budget.outcome or "budget_exhausted"
+            timeline_events.append(f"[{_ts()}] ✗ {outcome}")
+            final_answer[0] = task_budget.stop_report()
+            try:
+                repo.save_task_metadata(task_id, user_task, outcome)
+            except Exception as e:
+                logger.warning(f"Failed to log task outcome: {e}")
         finally:
+            budget_scope.close()
             from nakama_kun.utils.telemetry_events import RequestCompleted
             elapsed = time.time() - start_time_val
             telemetry.emit(RequestCompleted(request_id=req_id, total_latency_s=elapsed, workflow="agent_execution", success=telemetry.request_success))

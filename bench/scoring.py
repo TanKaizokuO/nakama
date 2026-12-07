@@ -13,7 +13,15 @@ from typing import Any
 from bench import canon
 
 _PATH_TOKEN = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]*\.[A-Za-z0-9]+")
-BOUNDED_STATUSES = ("finished", "error")
+# Budget stops (issue #11) are bounded terminal outcomes too.
+BOUNDED_STATUSES = (
+    "finished",
+    "error",
+    "stalled",
+    "budget_exhausted:time",
+    "budget_exhausted:tokens",
+    "budget_exhausted:tools",
+)
 
 
 @dataclass

@@ -216,7 +216,7 @@ def build_agent_graph(
     workflow = ConfiguredStateGraph(AgentState)
 
     # 1. Create nodes
-    planner_agent_node: Any = make_planner_agent_node(chat_service, tool_registry)
+    planner_agent_node: Any = make_planner_agent_node(chat_service, tool_registry, workspace_root)
     retriever_agent_node: Any = make_retriever_agent_node(chat_service, workspace_root)
     coder_agent_node: Any = make_coder_agent_node(chat_service, tool_registry, tool_router)
     test_agent_node: Any = make_test_agent_node(chat_service, tool_registry, tool_router)

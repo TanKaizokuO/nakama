@@ -258,13 +258,10 @@ async def test_reviewer_node_success_logging(monkeypatch: pytest.MonkeyPatch, te
     assert res["status"] == "done"
     assert res["reviewer_feedback"] is None
 
-    # Check store database to verify SuccessfulTask is written
+    # Reviewer approval is not evidence verification: no success is stored here.
+    # Verified outcomes are persisted once by the final response node (tests/test_memory_outcomes.py).
     store = SQLiteMemoryStore(str(temp_db_path))
-    successes = store.get_successes()
-    assert len(successes) == 1
-    assert successes[0].goal == "Ensure ruff and pytest are set up."
-    assert "pyproject.toml" in successes[0].files_changed
-    assert "write_file" in successes[0].tools_used
+    assert store.get_successes() == []
     assert "Ruff setup ran successfully" in state["retry_memory"]["completed_actions"]
 
 

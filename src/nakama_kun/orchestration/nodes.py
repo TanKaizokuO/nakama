@@ -22,6 +22,7 @@ from nakama_kun.orchestration.goal_satisfaction import (
     check_goal_satisfaction,
     retrieval_goal_proven,
 )
+from nakama_kun.orchestration.outcome_memory import persist_verified_outcome_async
 from nakama_kun.orchestration.retry_inputs import FailedAttempt, ValidationFailure
 from nakama_kun.orchestration.state import AgentState, RetryMemory
 from nakama_kun.orchestration.task_classifier import (
@@ -1160,61 +1161,12 @@ def make_reviewer_node(chat_service: ChatService, workspace_root: str | None = N
                 manager = MemoryManager(store, workspace_root=root_dir)
                 
                 goal = state.get("goal", "")
-                plan = state.get("plan")
-                plan_summary = ""
-                if plan:
-                    if hasattr(plan, "goal_summary"):
-                        plan_summary = plan.goal_summary
-                    elif isinstance(plan, dict):
-                        plan_summary = plan.get("goal_summary", "")
-                    else:
-                        plan_summary = str(plan)
-                
                 verification_report = state.get("verification_report")
                 is_approved = res.get("reviewer_feedback") is None
+                # Approval alone is not verification: verified successes are written once,
+                # from the evidence snapshot, by the final response node.
                 
-                if is_approved:
-                    tools_used = []
-                    seen_tools = set()
-                    for r in state.get("tool_results", []):
-                        t = r.get("tool")
-                        if t and t not in seen_tools:
-                            seen_tools.add(t)
-                            tools_used.append(t)
-                            
-                    files_changed = []
-                    if verification_report:
-                        all_artifacts = [
-                            *getattr(verification_report, "files_created", []),
-                            *getattr(verification_report, "files_modified", []),
-                        ]
-                        for fa in all_artifacts:
-                            path_str = fa.path
-                            if root_dir:
-                                try:
-                                    p = Path(path_str)
-                                    if p.is_absolute():
-                                        path_str = str(p.relative_to(Path(root_dir).resolve()))
-                                except ValueError:
-                                    pass
-                            files_changed.append(path_str)
-                            
-                    outcome = ""
-                    if res.get("messages"):
-                        outcome = res["messages"][-1].content
-                    if not outcome and verification_report:
-                        outcome = verification_report.summary
-                    if not outcome:
-                        outcome = "QA Approved"
-                        
-                    manager.save_successful_task(
-                        goal=goal,
-                        plan_summary=plan_summary,
-                        files_changed=files_changed,
-                        tools_used=tools_used,
-                        outcome=outcome,
-                    )
-                else:
+                if not is_approved:
                     attempted_actions = []
                     retry_mem = state.get("retry_memory") or {}
                     if isinstance(retry_mem, dict):
@@ -1388,7 +1340,9 @@ def _build_retrieval_fallback_response(
 # ---------------------------------------------------------------------------
 
 
-def make_planner_agent_node(chat_service: ChatService, tool_registry: ToolRegistry) -> Callable[[AgentState], Any]:
+def make_planner_agent_node(
+    chat_service: ChatService, tool_registry: ToolRegistry, workspace_root: str | None = None
+) -> Callable[[AgentState], Any]:
     """Factory creating the Planner Agent Node.
 
     Planner node decomposes complex goals into steps and plans the execution.
@@ -1401,6 +1355,8 @@ def make_planner_agent_node(chat_service: ChatService, tool_registry: ToolRegist
             
         agent_state = dict(state)
         agent_state["retry_count"] = retry_count
+        if workspace_root:
+            agent_state["workspace_root"] = workspace_root  # scopes memory retrieval to this workspace
         
         if state.get("reviewer_feedback"):
             completed_actions = []
@@ -1677,6 +1633,7 @@ def make_final_response_node(
         task_type = state.get("task_type") or classify_task(goal)
 
         snapshot = build_evidence_snapshot({**state, "task_type": task_type}, workspace_root)
+        await persist_verified_outcome_async(state, snapshot, workspace_root)
         tool_runs = len(state.get("tool_results") or [])
         facts = f"{render_evidence_facts(snapshot)}\n- Total Tool Executions: {tool_runs} runs"
         logger.info(

@@ -414,6 +414,7 @@ During the Planning phase, the retrieved `ExperienceBundle` is formatted and inj
 - **Reusing Successes**: Recommends file paths and tools that successfully solved similar goals.
 - **Proactive Failure Prevention**: Translates historical errors (e.g., `ModuleNotFoundError`) into specific instructions (e.g., *"Verify import paths and PYTHONPATH configuration"*).
 - **Enforcing Preferences**: Applies learned user choices (e.g. typing styles, formatter options, testing framework tools) with confidence tracking.
+- **Verified outcomes only**: one success record is written per run, from the evidence snapshot, and only when the run finished `done` with observed file changes. Records are partitioned by workspace, and SQLite and the vector store share one retention policy (`MEMORY_RETENTION_DAYS`, `MEMORY_MAX_RECORDS`). `python -m nakama_kun.memory.recall_eval` reports cross-session top-k recall as `hits/total` on a synthetic set. Details: [docs/MEMORY.md](docs/MEMORY.md).
 - **Feedback Loop**: When a task concludes, the `MemoryFeedbackService` updates database statistics, increments success/failure frequencies of similar tasks, and adjusts user preference confidence scores (capped at `1.0`).
 
 ---

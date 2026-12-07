@@ -68,7 +68,7 @@ async def test_search_vector_store_surfaced_in_final_response() -> None:
     node = make_final_response_node(mock_service)
 
     state = _base_state(
-        goal="Explain Deepfake_Forensics.pdf",
+        goal="Explain the deepfake forensics dataset",
         task_type=TASK_TYPE_RETRIEVAL,
         evidence_store=store,
     )

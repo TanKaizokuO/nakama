@@ -284,3 +284,12 @@ async def test_supervisor_dynamic_routing_and_workflow(tmp_path: Path) -> None:
     assert util.get("RetrieverAgent", 0) >= 1
     assert util.get("CoderAgent", 0) >= 1
     assert util.get("ReviewerAgent", 0) >= 1
+
+
+@pytest.mark.parametrize("task_type", ["retrieval", "RETRIEVAL"])
+def test_supervisor_fallback_matches_retrieval_task_type_case_insensitively(task_type: str) -> None:
+    agent = SupervisorAgent(MagicMock())
+    decision = agent._get_fallback_decision(
+        {"goal": "Where is X defined?", "active_agent": "RetrieverAgent", "task_type": task_type}, []
+    )
+    assert decision.next_agents == ["ReviewerAgent"]

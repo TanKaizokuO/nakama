@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import operator
-from typing import Annotated, Any, TypedDict
+from typing import Annotated, Any, NotRequired, TypedDict
 
 from nakama_kun.agents.models import (
     AgentMessage,
@@ -13,6 +13,7 @@ from nakama_kun.ai.models.message import Message
 from nakama_kun.ai.models.plan import Plan
 from nakama_kun.orchestration.budget import TaskBudget
 from nakama_kun.orchestration.evidence import EvidenceSnapshot, EvidenceStore
+from nakama_kun.orchestration.retry_inputs import FailedAttempt, ValidationFailure
 from nakama_kun.orchestration.task_classifier import TaskType
 from nakama_kun.orchestration.verification import VerificationReport
 
@@ -144,3 +145,7 @@ class RetryMemory(TypedDict):
     failed_validations: list[str]
     reviewer_feedback: list[str]
     failed_attempt_signatures: list[str]
+    # Typed context (H2.5): each failure with the fingerprint of its relevant
+    # workspace inputs, and the validation commands that failed.
+    failed_attempts: NotRequired[list[FailedAttempt]]
+    validation_failures: NotRequired[list[ValidationFailure]]

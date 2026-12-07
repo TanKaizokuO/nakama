@@ -1272,3 +1272,64 @@ async def test_full_graph_failing_tests_never_end_as_done(tmp_path: Path) -> Non
     assert "Latest test run: failed (exit code 1" in report
     assert result["evidence_snapshot"].outcome == "failed"
 
+
+# ---------------------------------------------------------------------------
+# H2.5 (#12): fail -> edit -> the same validation command -> pass, on the
+# compiled graph, against a disposable copy of a recovery fixture.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.anyio
+async def test_compiled_graph_reruns_same_validation_after_fix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import shutil
+
+    from bench import canon
+    from bench.ledger import Ledger
+    from bench.replay import LedgerRouter, ReplayProvider, load_script
+    from nakama_kun.orchestration.runner import run_agent_task
+    from nakama_kun.safety.manager import SafetyManager
+    from nakama_kun.safety.models import AutoApprovalProvider
+    from nakama_kun.tools import build_default_registry
+
+    repo = Path(__file__).resolve().parents[1]
+    case = "rec-failing-visible-test"
+    workspace = tmp_path / "workspace"
+    shutil.copytree(repo / "bench" / "fixtures" / case / "workspace", workspace)
+    workspace = workspace.resolve()
+    monkeypatch.chdir(workspace)
+    monkeypatch.setenv("MEMORY_ENABLED", "false")
+    monkeypatch.setenv("RAG_ENABLED", "false")
+
+    ledger = Ledger(None)
+    provider = ReplayProvider(
+        load_script(repo / "bench" / "replay" / f"{case}.json"),
+        str(workspace),
+        canon.snapshot(str(workspace)),
+        ledger,
+    )
+    registry = build_default_registry(
+        str(workspace),
+        safety_manager=SafetyManager(str(workspace)),
+        approval_provider=AutoApprovalProvider(True),
+    )
+    result = await run_agent_task(
+        "The tests in tests/ fail. Fix the code so they pass. Check with: python -m pytest -q",
+        ChatService(provider),
+        registry,
+        LedgerRouter(registry, ledger),
+    )
+
+    requests = [
+        e["args"] for e in ledger.events if e["event"] == "tool_request" and e["tool"] == "run_command"
+    ]
+    runs = [e for e in ledger.events if e["event"] == "tool_result" and e["tool"] == "run_command"]
+    assert result.status == "finished"
+    # Both invocations of the identical command were really dispatched:
+    # the first failed, the second (after the edit to stats.py) passed.
+    assert requests == [{"cmd": "python -m pytest -q"}, {"cmd": "python -m pytest -q"}]
+    assert [r["success"] for r in runs] == [False, True]
+    assert all(r["dispatched"] and not r["blocked"] for r in runs)
+    assert "/ len(values)\n" in (workspace / "stats.py").read_text()
+

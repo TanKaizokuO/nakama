@@ -1,34 +1,59 @@
-"""orchestration/goal_satisfaction.py — Deterministic goal-satisfaction detector.
+"""orchestration/goal_satisfaction.py — Deterministic, target-aware goal-satisfaction detector.
 
-Evaluates whether a user's retrieval-oriented task has been completed by
-inspecting the current tool outputs, the EvidenceStore, and execution history.
+A retrieval goal is *proven* only when every target the user named has been
+observed in successful, non-empty tool evidence of the matching kind. The goal
+is parsed into structured :class:`RetrievalRequest` items:
 
-Rules (keyed by TaskType / sub-task):
+* **read** — a named file (``README.md``, ``conf/db.conf``, ``report.pdf``).
+  Proven by a successful ``read_file`` of that path, a read-style command that
+  names it (``cat``/``head``/``tail``/``pdftotext``), or an EvidenceStore file
+  validation read from disk or a tool.
+* **list** — a named directory (``the plugins directory``, ``contents of
+  /srv/app``). Proven by ``list_files`` on that path or an ``ls``/``find``/
+  ``tree``/``dir`` command naming it.
+* **version** — a named program (``node version``, ``version of python``).
+  Proven by a command that runs that program with a version flag and prints a
+  version number.
 
-* **Directory listing** — satisfied when ``list_files`` or a ``run_command``
-  returning a non-empty listing (ls / dir / find) succeeds.
-* **File reading** — satisfied when ``read_file`` succeeds with non-empty
-  output, OR a ``file_validation`` entry with ``source`` in
-  ``{'tool_read', 'disk'}`` is present.
-* **PDF explanation** — satisfied when ``search_vector_store`` or
-  ``run_command`` that extracted PDF text succeeds with non-empty output.
-* **Version query** — satisfied when a successful ``run_command`` output
-  contains recognisable version tokens (numbers, "version", "v\\d").
-
-For task types other than RETRIEVAL the detector always returns
-``goal_satisfied=False`` (leaving the verdict to the Reviewer node).
+Paths match when they are equal after normalisation or the observed path ends
+with ``/<target>``. A goal with no recognisable target (or an ambiguous one such
+as "the current directory") is *unsupported*: the detector never short-circuits
+it and normal routing decides. A retriever package is model-written prose, not
+observed tool output, so it never proves a target on its own. Task types other
+than retrieval are never satisfied here, so early stop can never bypass the
+modification and verification gates.
 """
 
 from __future__ import annotations
 
+import os
 import re
-from dataclasses import dataclass
+import shlex
+from collections.abc import Iterator
+from dataclasses import dataclass, field
 from typing import Any
 
 from nakama_kun.orchestration.task_classifier import TaskType
 
+EARLY_STOP_ENV = "NAKAMA_EARLY_STOP"
+
+
+def early_stop_enabled() -> bool:
+    """Return ``False`` when early stop is switched off (``NAKAMA_EARLY_STOP=0``).
+
+    Used for paired on/off comparisons and as the rollback switch. Target
+    validation and the modification gates stay active either way.
+    """
+    return os.environ.get(EARLY_STOP_ENV, "1").strip().lower() not in {"0", "false", "off", "no"}
+
+
+def is_retrieval_task(task_type: Any) -> bool:
+    """Case-insensitive check: the classifier emits ``retrieval``; older callers ``RETRIEVAL``."""
+    return str(task_type or "").strip().lower() == TaskType.RETRIEVAL.value
+
+
 # ---------------------------------------------------------------------------
-# Result dataclass
+# Result and request models
 # ---------------------------------------------------------------------------
 
 
@@ -37,7 +62,7 @@ class GoalSatisfactionResult:
     """Outcome returned by :class:`GoalSatisfactionDetector`."""
 
     goal_satisfied: bool
-    """``True`` when the detector is confident the goal has been met."""
+    """``True`` only when every requested target has matching evidence."""
 
     confidence: float
     """Confidence in [0.0, 1.0]. 1.0 = deterministically certain."""
@@ -45,71 +70,206 @@ class GoalSatisfactionResult:
     explanation: str
     """Human-readable explanation of the verdict."""
 
+    missing: tuple[str, ...] = field(default_factory=tuple)
+    """Requested targets that still lack evidence (``kind:target``)."""
+
+
+@dataclass(frozen=True)
+class RetrievalRequest:
+    """One target the user asked about, with the evidence kind that proves it."""
+
+    kind: str  # "read" | "list" | "version"
+    target: str
+
+    def label(self) -> str:
+        return f"{self.kind}:{self.target}"
+
 
 # ---------------------------------------------------------------------------
-# Internal helpers
+# Goal parsing
 # ---------------------------------------------------------------------------
 
-# Tools that perform directory listing
-_LISTING_TOOLS: frozenset[str] = frozenset({"list_files"})
-
-# Shell commands that produce directory listings
-_LISTING_CMD_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"\bls\b"),
-    re.compile(r"\bdir\b"),
-    re.compile(r"\bfind\b"),
-    re.compile(r"\btree\b"),
+_FILE_RE = re.compile(
+    r"(?<![\w/.:-])((?:\.{1,2}/|/|~/)?[\w.-]+(?:/[\w.-]+)*\.[A-Za-z][A-Za-z0-9]{0,7})(?![\w/])"
 )
-
-# Tools that read file content
-_READ_TOOLS: frozenset[str] = frozenset({"read_file"})
-
-# Tools / commands used for PDF extraction
-_PDF_TOOLS: frozenset[str] = frozenset({"search_vector_store"})
-_PDF_CMD_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"\bpdf\b", re.IGNORECASE),
-    re.compile(r"\bpdftotext\b", re.IGNORECASE),
-    re.compile(r"\bpypdf\b", re.IGNORECASE),
+_SLASH_PATH_RE = re.compile(
+    r"(?<![\w.:-])((?:\.{1,2}/|/|~/)?[\w.-]+(?:/[\w.-]+)+/?|(?:\.{1,2}/|/|~/)[\w.-]+/?|[\w.-]+/)(?![\w])"
 )
-
-# Version-bearing patterns in command output
-_VERSION_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"\bversion\b", re.IGNORECASE),
-    re.compile(r"v?\d+\.\d+(\.\d+)?"),
+_DIR_BEFORE_RE = re.compile(r"\b([\w./-]+)\s+(?:directory|folder|dir)\b", re.IGNORECASE)
+_DIR_AFTER_RE = re.compile(r"\b(?:directory|folder)\s+([\w./-]+)", re.IGNORECASE)
+_LISTING_VERB_RE = re.compile(
+    r"\b(?:list|ls|tree|contents?\s+of|files?\s+in|what(?:'s| is)\s+in|inside)\b", re.IGNORECASE
 )
+_RUN_VERB_RE = re.compile(r"\b(?:run|execute|exec|invoke)\b", re.IGNORECASE)
+_VERSION_BEFORE_RE = re.compile(r"\b([a-z][\w.+-]*)\s+(?:--)?version\b", re.IGNORECASE)
+_VERSION_AFTER_RE = re.compile(r"\bversion\s+of\s+([a-z][\w.+-]*)", re.IGNORECASE)
+
+# Words that cannot name a concrete target ("the current directory", "a version").
+_AMBIGUOUS = frozenset({
+    "a", "an", "the", "this", "that", "these", "those", "current", "working", "same", "parent",
+    "each", "every", "any", "some", "which", "what", "its", "my", "your", "our", "their",
+    "his", "her", "new", "latest", "installed", "release", "and", "or", "of", "in", "project",
+    "home", "root", "given", "specified", "relevant", "target", "e.g", "i.e", "etc",
+    "show", "list", "print", "display", "get", "open", "read", "view", "explain", "describe",
+    "check", "find", "all", "files", "contents", "content",
+})
 
 
-def _is_listing_cmd(cmd: str) -> bool:
-    return any(p.search(cmd) for p in _LISTING_CMD_PATTERNS)
+def normalize_path(path: str) -> str:
+    """Normalise a path for comparison: slashes, ``./`` prefix, trailing ``/``, quotes."""
+    p = str(path or "").strip().strip("`'\"").replace("\\", "/")
+    while "//" in p:
+        p = p.replace("//", "/")
+    while p.startswith("./"):
+        p = p[2:]
+    if len(p) > 1:
+        p = p.rstrip("/")
+    return p or "."
 
 
-def _is_pdf_cmd(cmd: str) -> bool:
-    return any(p.search(cmd) for p in _PDF_CMD_PATTERNS)
+def path_matches(observed: str, target: str) -> bool:
+    """True when *observed* is the *target* path (equal, or ends with ``/target``)."""
+    o, t = normalize_path(observed), normalize_path(target)
+    return o == t or (t != "." and o.endswith("/" + t.lstrip("/")))
 
 
-def _output_contains_version(output: str) -> bool:
-    return any(p.search(output) for p in _VERSION_PATTERNS)
+def parse_retrieval_requests(goal: str) -> tuple[RetrievalRequest, ...]:
+    """Parse the targets named in *goal*. Empty when none can be resolved."""
+    text = goal or ""
+    out: list[RetrievalRequest] = []
+    if _RUN_VERB_RE.search(text):
+        # "Run dep_check.py and report" asks for an execution result, which a
+        # read of the file does not prove. Leave it to normal routing.
+        return ()
+
+    def add(kind: str, target: str) -> None:
+        t = normalize_path(target)
+        if len(t) > 1 and not t.endswith(".."):
+            t = t.rstrip(".")  # sentence punctuation, not part of the path
+        if t in (".", "/") or t.lower() in _AMBIGUOUS or "://" in t:
+            return
+        req = RetrievalRequest(kind, t)
+        if req not in out:
+            out.append(req)
+
+    files = [m.group(1) for m in _FILE_RE.finditer(text)]
+    for f in files:
+        add("read", f)
+
+    file_set = {normalize_path(f) for f in files}
+    for rx in (_DIR_BEFORE_RE, _DIR_AFTER_RE):
+        for m in rx.finditer(text):
+            if normalize_path(m.group(1)) not in file_set:
+                add("list", m.group(1))
+    if _LISTING_VERB_RE.search(text):
+        for m in _SLASH_PATH_RE.finditer(text):
+            if normalize_path(m.group(1)) not in file_set:
+                add("list", m.group(1))
+
+    for rx in (_VERSION_BEFORE_RE, _VERSION_AFTER_RE):
+        for m in rx.finditer(text):
+            name = m.group(1).lower().rstrip(".")
+            # "Node.js version" names a program, not a file to read.
+            out[:] = [r for r in out if not (r.kind == "read" and r.target.lower() == name)]
+            add("version", name)
+    return tuple(out)
 
 
-def _goal_is_version_query(goal: str) -> bool:
-    """Return True if the goal text looks like a version / environment query."""
-    lower = goal.lower()
-    version_keywords = (
-        "version",
-        "which version",
-        "what version",
-        "python --version",
-        "node --version",
-        "npm --version",
-        "uname",
-        "installed",
-    )
-    return any(kw in lower for kw in version_keywords)
+# ---------------------------------------------------------------------------
+# Evidence observation
+# ---------------------------------------------------------------------------
+
+_READ_CMDS = frozenset({"cat", "head", "tail", "less", "more", "type", "bat", "pdftotext", "nl"})
+_LIST_CMDS = frozenset({"ls", "dir", "find", "tree"})
+_VERSION_FLAG_RE = re.compile(r"(?:^|\s)(?:--version|-version|-v|-V|version)(?:\s|$)")
+_VERSION_OUTPUT_RE = re.compile(r"\d+\.\d+")
 
 
-def _goal_is_pdf_related(goal: str) -> bool:
-    lower = goal.lower()
-    return ".pdf" in lower or "pdf" in lower or "explain" in lower
+@dataclass(frozen=True)
+class _Observation:
+    kind: str  # "read" | "list" | "cmd"
+    subject: str  # path for read/list, command line for cmd
+    output: str
+
+
+def _args(raw: Any) -> dict[str, Any]:
+    return raw if isinstance(raw, dict) else {}
+
+
+def _from_tool(tool: str, arguments: Any, success: bool, output: str) -> _Observation | None:
+    if not success or not output or not output.strip():
+        return None
+    args = _args(arguments)
+    if tool == "read_file" and args.get("path"):
+        return _Observation("read", str(args["path"]), output)
+    if tool == "list_files":
+        return _Observation("list", str(args.get("path") or "."), output)
+    if tool == "run_command" and args.get("cmd"):
+        return _Observation("cmd", str(args["cmd"]), output)
+    return None
+
+
+def _observations(
+    tool_outputs: list[dict[str, Any]], evidence_store: Any | None
+) -> Iterator[_Observation]:
+    for tr in tool_outputs or []:
+        if not isinstance(tr, dict):
+            continue
+        obs = _from_tool(
+            str(tr.get("tool") or ""),
+            tr.get("arguments"),
+            bool(tr.get("success")),
+            str(tr.get("content") or tr.get("output") or ""),
+        )
+        if obs:
+            yield obs
+    if evidence_store is None:
+        return
+    for to in getattr(evidence_store, "tool_outputs", ()) or ():
+        obs = _from_tool(to.tool, to.arguments, to.success, to.output or "")
+        if obs:
+            yield obs
+    for co in getattr(evidence_store, "command_outputs", ()) or ():
+        if co.success and co.output and co.output.strip():
+            yield _Observation("cmd", co.cmd, co.output)
+    for fv in getattr(evidence_store, "file_validations", ()) or ():
+        if fv.exists and fv.content and fv.content.strip() and fv.source in ("tool_read", "disk"):
+            yield _Observation("read", fv.path, fv.content)
+
+
+def _cmd_tokens(cmd: str) -> list[str]:
+    try:
+        return shlex.split(cmd)
+    except ValueError:
+        return cmd.split()
+
+
+def _cmd_names_path(cmd: str, verbs: frozenset[str], target: str) -> bool:
+    tokens = _cmd_tokens(cmd)
+    if not tokens or os.path.basename(tokens[0]) not in verbs:
+        return False
+    return any(path_matches(tok, target) for tok in tokens[1:] if not tok.startswith("-"))
+
+
+def _proves(req: RetrievalRequest, obs: _Observation) -> bool:
+    if req.kind == "read":
+        if obs.kind == "read":
+            return path_matches(obs.subject, req.target)
+        return obs.kind == "cmd" and _cmd_names_path(obs.subject, _READ_CMDS, req.target)
+    if req.kind == "list":
+        if obs.kind == "list":
+            return path_matches(obs.subject, req.target)
+        return obs.kind == "cmd" and _cmd_names_path(obs.subject, _LIST_CMDS, req.target)
+    if req.kind == "version" and obs.kind == "cmd":
+        tokens = _cmd_tokens(obs.subject)
+        program = req.target.split(".")[0]
+        runs_target = bool(tokens) and os.path.basename(tokens[0]).lower().startswith(program)
+        return (
+            runs_target
+            and bool(_VERSION_FLAG_RE.search(obs.subject))
+            and bool(_VERSION_OUTPUT_RE.search(obs.output))
+        )
+    return False
 
 
 # ---------------------------------------------------------------------------
@@ -118,23 +278,20 @@ def _goal_is_pdf_related(goal: str) -> bool:
 
 
 class GoalSatisfactionDetector:
-    """Evaluates whether a retrieval goal has been satisfied.
+    """Evaluates whether every target of a retrieval goal has been proven.
 
     Parameters
     ----------
     task:
         The original user task string (``AgentState["goal"]``).
     task_type:
-        The classified :class:`~nakama_kun.orchestration.task_classifier.TaskType`.
+        The classified task type. Only retrieval can be satisfied here.
     tool_outputs:
-        The list of tool-result dicts accumulated during the current
-        execution loop (``new_tool_results`` inside the executor).
+        Tool-result dicts observed so far (state history plus the current loop).
     evidence_store:
-        The structured :class:`~nakama_kun.orchestration.evidence.EvidenceStore`
-        if it has been built already, otherwise ``None``.
+        The structured :class:`~nakama_kun.orchestration.evidence.EvidenceStore`, if built.
     execution_history:
-        Optional list of previous agent-history records
-        (``AgentState["agent_history"]``).
+        Unused; kept for call-site compatibility.
     """
 
     def __init__(
@@ -146,247 +303,61 @@ class GoalSatisfactionDetector:
         evidence_store: Any | None = None,
         execution_history: list[dict[str, Any]] | None = None,
     ) -> None:
-        self.task = task
+        self.task = task or ""
         self.task_type = str(task_type)
-        self.tool_outputs = tool_outputs
+        self.tool_outputs = tool_outputs or []
         self.evidence_store = evidence_store
         self.execution_history = execution_history or []
 
-    # ------------------------------------------------------------------
-    # Public interface
-    # ------------------------------------------------------------------
-
     def detect(self) -> GoalSatisfactionResult:
-        """Run the detection rules and return a :class:`GoalSatisfactionResult`."""
-        if self.task_type != TaskType.RETRIEVAL:
+        """Return satisfied only when every requested target has matching evidence."""
+        if not is_retrieval_task(self.task_type):
             return GoalSatisfactionResult(
                 goal_satisfied=False,
                 confidence=1.0,
                 explanation=(
-                    f"Task type is '{self.task_type}', not RETRIEVAL. "
-                    "Goal satisfaction is evaluated by the Reviewer node."
+                    f"Task type is '{self.task_type}', not retrieval. "
+                    "Early stop never applies; the normal gates decide."
                 ),
             )
 
-        # Run each sub-detector; return the first match.
-        for check in (
-            self._check_directory_listing,
-            self._check_file_reading,
-            self._check_pdf_explanation,
-            self._check_version_query,
-        ):
-            result = check()
-            if result is not None:
-                return result
+        requests = parse_retrieval_requests(self.task)
+        if not requests:
+            return GoalSatisfactionResult(
+                goal_satisfied=False,
+                confidence=0.5,
+                explanation=(
+                    "No concrete retrieval target could be resolved from the goal; "
+                    "not short-circuiting."
+                ),
+            )
 
+        observations = list(_observations(self.tool_outputs, self.evidence_store))
+        proven: list[str] = []
+        missing: list[str] = []
+        for req in requests:
+            hit = next((o for o in observations if _proves(req, o)), None)
+            if hit is None:
+                missing.append(req.label())
+            else:
+                proven.append(f"{req.label()} via {hit.kind} '{hit.subject}'")
+
+        if missing:
+            return GoalSatisfactionResult(
+                goal_satisfied=False,
+                confidence=1.0,
+                explanation=f"Missing evidence for {', '.join(missing)}.",
+                missing=tuple(missing),
+            )
         return GoalSatisfactionResult(
-            goal_satisfied=False,
-            confidence=0.5,
-            explanation="No successful retrieval tool output was detected yet.",
+            goal_satisfied=True,
+            confidence=1.0,
+            explanation=f"Every requested target proven: {'; '.join(proven)}.",
         )
-
-    # ------------------------------------------------------------------
-    # Sub-detectors
-    # ------------------------------------------------------------------
-
-    def _check_directory_listing(self) -> GoalSatisfactionResult | None:
-        """Detect whether a directory listing was successfully obtained."""
-        # Check tool outputs for list_files
-        for tr in self.tool_outputs:
-            if tr.get("tool") in _LISTING_TOOLS and tr.get("success"):
-                output = tr.get("content", "") or tr.get("output", "")
-                if output and output.strip():
-                    return GoalSatisfactionResult(
-                        goal_satisfied=True,
-                        confidence=1.0,
-                        explanation=(
-                            f"Directory listing obtained via tool "
-                            f"'{tr['tool']}'. "
-                            f"Output preview: {output[:120]!r}"
-                        ),
-                    )
-
-        # Check command outputs for ls / dir / find
-        for tr in self.tool_outputs:
-            if tr.get("tool") == "run_command" and tr.get("success"):
-                args = tr.get("arguments", {})
-                cmd = args.get("cmd", "") if isinstance(args, dict) else ""
-                if _is_listing_cmd(cmd):
-                    output = tr.get("content", "") or tr.get("output", "")
-                    if output and output.strip():
-                        return GoalSatisfactionResult(
-                            goal_satisfied=True,
-                            confidence=1.0,
-                            explanation=(
-                                f"Directory listing obtained via command "
-                                f"'{cmd}'. "
-                                f"Output preview: {output[:120]!r}"
-                            ),
-                        )
-
-        # Check evidence_store.command_outputs (built by Verifier)
-        if self.evidence_store:
-            for co in getattr(self.evidence_store, "command_outputs", []):
-                if _is_listing_cmd(co.cmd) and co.success and co.output:
-                    return GoalSatisfactionResult(
-                        goal_satisfied=True,
-                        confidence=1.0,
-                        explanation=(
-                            f"Directory listing confirmed in EvidenceStore "
-                            f"via command '{co.cmd}'."
-                        ),
-                    )
-            for to in getattr(self.evidence_store, "tool_outputs", []):
-                if to.tool in _LISTING_TOOLS and to.success and to.output:
-                    return GoalSatisfactionResult(
-                        goal_satisfied=True,
-                        confidence=1.0,
-                        explanation=(
-                            f"Directory listing confirmed in EvidenceStore "
-                            f"via tool '{to.tool}'."
-                        ),
-                    )
-
-        return None
-
-    def _check_file_reading(self) -> GoalSatisfactionResult | None:
-        """Detect whether a file's contents were successfully retrieved."""
-        # Direct read_file tool success
-        for tr in self.tool_outputs:
-            if tr.get("tool") in _READ_TOOLS and tr.get("success"):
-                output = tr.get("content", "") or tr.get("output", "")
-                if output and output.strip():
-                    args = tr.get("arguments", {})
-                    path = (
-                        args.get("path", "<unknown>")
-                        if isinstance(args, dict)
-                        else "<unknown>"
-                    )
-                    return GoalSatisfactionResult(
-                        goal_satisfied=True,
-                        confidence=1.0,
-                        explanation=(
-                            f"File contents of '{path}' retrieved successfully. "
-                            f"Output preview: {output[:120]!r}"
-                        ),
-                    )
-
-        # Evidence store file validations
-        if self.evidence_store:
-            for fv in getattr(self.evidence_store, "file_validations", []):
-                if (
-                    fv.exists
-                    and fv.content
-                    and fv.source in ("tool_read", "disk")
-                ):
-                    return GoalSatisfactionResult(
-                        goal_satisfied=True,
-                        confidence=1.0,
-                        explanation=(
-                            f"File '{fv.path}' content validated in EvidenceStore "
-                            f"(source: {fv.source})."
-                        ),
-                    )
-            for to in getattr(self.evidence_store, "tool_outputs", []):
-                if to.tool in _READ_TOOLS and to.success and to.output:
-                    return GoalSatisfactionResult(
-                        goal_satisfied=True,
-                        confidence=1.0,
-                        explanation=(
-                            f"File read confirmed in EvidenceStore via tool '{to.tool}'."
-                        ),
-                    )
-
-        return None
-
-    def _check_pdf_explanation(self) -> GoalSatisfactionResult | None:
-        """Detect whether PDF text was successfully extracted."""
-        if not _goal_is_pdf_related(self.task):
-            return None
-
-        # search_vector_store success (RAG-based PDF retrieval)
-        for tr in self.tool_outputs:
-            if tr.get("tool") in _PDF_TOOLS and tr.get("success"):
-                output = tr.get("content", "") or tr.get("output", "")
-                if output and output.strip():
-                    return GoalSatisfactionResult(
-                        goal_satisfied=True,
-                        confidence=1.0,
-                        explanation=(
-                            f"PDF text retrieved via tool '{tr['tool']}'. "
-                            f"Output preview: {output[:120]!r}"
-                        ),
-                    )
-
-        # run_command with a pdf-related command
-        for tr in self.tool_outputs:
-            if tr.get("tool") == "run_command" and tr.get("success"):
-                args = tr.get("arguments", {})
-                cmd = args.get("cmd", "") if isinstance(args, dict) else ""
-                if _is_pdf_cmd(cmd):
-                    output = tr.get("content", "") or tr.get("output", "")
-                    if output and output.strip():
-                        return GoalSatisfactionResult(
-                            goal_satisfied=True,
-                            confidence=1.0,
-                            explanation=(
-                                f"PDF text extracted via command '{cmd}'. "
-                                f"Output preview: {output[:120]!r}"
-                            ),
-                        )
-
-        # Evidence store
-        if self.evidence_store:
-            for to in getattr(self.evidence_store, "tool_outputs", []):
-                if to.tool in _PDF_TOOLS and to.success and to.output:
-                    return GoalSatisfactionResult(
-                        goal_satisfied=True,
-                        confidence=1.0,
-                        explanation=(
-                            f"PDF retrieval confirmed in EvidenceStore via tool '{to.tool}'."
-                        ),
-                    )
-
-        return None
-
-    def _check_version_query(self) -> GoalSatisfactionResult | None:
-        """Detect whether a version/environment query was answered."""
-        if not _goal_is_version_query(self.task):
-            return None
-
-        for tr in self.tool_outputs:
-            if tr.get("tool") == "run_command" and tr.get("success"):
-                output = tr.get("content", "") or tr.get("output", "")
-                if _output_contains_version(output):
-                    args = tr.get("arguments", {})
-                    cmd = args.get("cmd", "") if isinstance(args, dict) else ""
-                    return GoalSatisfactionResult(
-                        goal_satisfied=True,
-                        confidence=1.0,
-                        explanation=(
-                            f"Version information obtained via command '{cmd}'. "
-                            f"Output preview: {output[:120]!r}"
-                        ),
-                    )
-
-        # Evidence store
-        if self.evidence_store:
-            for co in getattr(self.evidence_store, "command_outputs", []):
-                if co.success and _output_contains_version(co.output):
-                    return GoalSatisfactionResult(
-                        goal_satisfied=True,
-                        confidence=1.0,
-                        explanation=(
-                            f"Version information confirmed in EvidenceStore "
-                            f"via command '{co.cmd}'."
-                        ),
-                    )
-
-        return None
 
 
 # ---------------------------------------------------------------------------
-# Convenience function for use in executor loops
+# Convenience functions
 # ---------------------------------------------------------------------------
 
 
@@ -398,16 +369,21 @@ def check_goal_satisfaction(
     evidence_store: Any | None = None,
     execution_history: list[dict[str, Any]] | None = None,
 ) -> GoalSatisfactionResult:
-    """Convenience wrapper around :class:`GoalSatisfactionDetector`.
-
-    Parameters match those of the class constructor; see its docstring for
-    full parameter descriptions.
-    """
-    detector = GoalSatisfactionDetector(
+    """Convenience wrapper around :class:`GoalSatisfactionDetector`."""
+    return GoalSatisfactionDetector(
         task=task,
         task_type=task_type,
         tool_outputs=tool_outputs,
         evidence_store=evidence_store,
         execution_history=execution_history,
+    ).detect()
+
+
+def retrieval_goal_proven(state: Any) -> GoalSatisfactionResult:
+    """Evaluate the shared definition against a graph state (ignores the bare flag)."""
+    return check_goal_satisfaction(
+        task=str(state.get("goal") or ""),
+        task_type=state.get("task_type") or "",
+        tool_outputs=list(state.get("tool_results") or []),
+        evidence_store=state.get("evidence_store"),
     )
-    return detector.detect()

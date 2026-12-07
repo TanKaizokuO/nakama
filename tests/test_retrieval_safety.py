@@ -184,3 +184,76 @@ async def test_retrieval_with_real_command_tool_keeps_both_policies(tmp_path: Pa
         task_type="RETRIEVAL",
     )
     assert not leaked.success and "s3cr3t-value" not in (leaked.error or "")
+
+
+@pytest.mark.anyio
+async def test_retrieval_safety_accepts_classifier_task_type() -> None:
+    """The classifier emits lowercase ``retrieval``; the write guard must still apply."""
+    from nakama_kun.orchestration.task_classifier import TASK_TYPE_RETRIEVAL
+
+    registry = ToolRegistry()
+    registry.register(_MockTool("write_file"))
+    router = ToolRouter(registry)
+    for task_type in (TASK_TYPE_RETRIEVAL, "retrieval"):
+        res = await router.dispatch("write_file", {}, task_type=task_type)
+        assert not res.success
+        assert "prohibited" in (res.error or "")
+
+
+def _reviewer_state(**overrides: object) -> dict[str, object]:
+    state: dict[str, object] = {
+        "goal": "What request timeout does settings_prod.py configure?",
+        "task_type": "RETRIEVAL",
+        "tool_results": [],
+        "agent_history": [],
+        "required_artifacts": [],
+        "created_artifacts": [],
+        "goal_satisfied": True,
+    }
+    state.update(overrides)
+    return state
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "package_kwargs",
+    [{}, {"retrieved_files": ["settings_prod.py"], "summaries": {"settings_prod.py": "Sets TIMEOUT = 90"}}],
+)
+async def test_retrieval_package_does_not_auto_approve(package_kwargs: dict[str, object]) -> None:
+    """An empty (or model-written) retrieval package plus a stale flag is not proof."""
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    from nakama_kun.agents.models import RetrievalPackage
+    from nakama_kun.orchestration.nodes import make_reviewer_agent_node
+
+    rejection = {
+        "reviewer_feedback": "No evidence for settings_prod.py",
+        "reviewer_route": "planner",
+        "status": "planning",
+        "agent_history": [{"agent": "ReviewerAgent", "handoff": {"approved": False}}],
+        "messages": [],
+    }
+    node = make_reviewer_agent_node(MagicMock())
+    state = _reviewer_state(retrieval_package=RetrievalPackage(**package_kwargs))  # type: ignore[arg-type]
+    with patch("nakama_kun.agents.reviewer.ReviewerAgent.run", new=AsyncMock(return_value=rejection)) as run:
+        res = await node(state)  # type: ignore[arg-type]
+    run.assert_awaited_once()
+    assert res["status"] != "done"
+    assert res["reviewer_feedback"]
+
+
+@pytest.mark.anyio
+async def test_proven_targets_auto_approve() -> None:
+    from unittest.mock import MagicMock
+
+    from nakama_kun.orchestration.nodes import make_reviewer_agent_node
+
+    node = make_reviewer_agent_node(MagicMock())
+    state = _reviewer_state(
+        tool_results=[
+            {"tool": "read_file", "arguments": {"path": "settings_prod.py"}, "success": True, "content": "TIMEOUT = 90"}
+        ]
+    )
+    res = await node(state)  # type: ignore[arg-type]
+    assert res["status"] == "done"
+    assert res["reviewer_feedback"] is None

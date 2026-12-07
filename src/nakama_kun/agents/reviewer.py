@@ -11,6 +11,7 @@ from nakama_kun.agents.models import ReviewerHandoff
 from nakama_kun.agents.prompts import REVIEWER_AGENT_PROMPT
 from nakama_kun.ai.models.message import Message
 from nakama_kun.orchestration.evidence import OUTCOME_COMPLETED, build_evidence_snapshot
+from nakama_kun.orchestration.goal_satisfaction import is_retrieval_task
 
 
 def parse_reviewer_handoff(text: str) -> ReviewerHandoff | None:
@@ -132,7 +133,7 @@ class ReviewerAgent(BaseAgent):
         goal_satisfied = state.get("goal_satisfied", False)
 
         # 2. Select review mode and build user prompt
-        if task_type == "RETRIEVAL":
+        if is_retrieval_task(task_type):
             review_mode = "RETRIEVAL_REVIEW"
             system_prompt = RETRIEVAL_REVIEW_PROMPT
             user_prompt_lines = [
@@ -178,13 +179,13 @@ class ReviewerAgent(BaseAgent):
             logger.warning("[ReviewerAgent] Failed to parse structured ReviewerHandoff. Falling back to pre-computed signal.")
             if report:
                 signal = report.evaluate_outcome()
-                approved = (signal.recommendation == "APPROVE") or (task_type == "RETRIEVAL" and goal_satisfied)
+                approved = (signal.recommendation == "APPROVE") or (is_retrieval_task(task_type) and goal_satisfied)
                 feedback = signal.reason
-                route_to = "coder" if (task_type != "RETRIEVAL" and signal.any_test_failed) else "planner"
+                route_to = "coder" if (not is_retrieval_task(task_type) and signal.any_test_failed) else "planner"
                 bugs = ["Verification check failed."] if not approved else []
                 risks = []
             else:
-                approved = (task_type == "RETRIEVAL" and goal_satisfied)
+                approved = (is_retrieval_task(task_type) and goal_satisfied)
                 feedback = None if approved else "Missing verification report."
                 route_to = None if approved else "planner"
                 bugs = []
@@ -206,7 +207,7 @@ class ReviewerAgent(BaseAgent):
 
         # Enforce valid routing
         if not approved and route_to not in ("planner", "coder"):
-            route_to = "coder" if (task_type != "RETRIEVAL" and report and report.evaluate_outcome().any_test_failed) else "planner"
+            route_to = "coder" if (not is_retrieval_task(task_type) and report and report.evaluate_outcome().any_test_failed) else "planner"
 
         # 6. Log decisions to agent_history
         thought = f"Review completed ({review_mode}). Approved: {approved}. Route to: {route_to}."

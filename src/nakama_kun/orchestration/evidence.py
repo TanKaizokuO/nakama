@@ -8,6 +8,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from nakama_kun.orchestration.goal_satisfaction import (
+    is_retrieval_task,
+    retrieval_goal_proven,
+)
+
 if TYPE_CHECKING:
     from nakama_kun.orchestration.state import AgentState
     from nakama_kun.orchestration.verification import VerificationReport
@@ -838,6 +843,11 @@ def build_evidence_snapshot(
     else:
         failures = []
         gaps = [] if successful_outputs else ["no tool produced a successful output"]
+        if not gaps and is_retrieval_task(task_type):
+            # Output about some other file is not an answer: when the goal names
+            # targets, each must be proven (wrong or partial evidence stays incomplete).
+            proof = retrieval_goal_proven(state)
+            gaps = [f"no evidence for requested target {m}" for m in proof.missing]
     outcome = OUTCOME_FAILED if failures else OUTCOME_INCOMPLETE if gaps else OUTCOME_COMPLETED
 
     return EvidenceSnapshot(

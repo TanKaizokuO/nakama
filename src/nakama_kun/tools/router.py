@@ -23,6 +23,7 @@ from nakama_kun.orchestration.evidence import (
     fingerprint_file,
     make_write_snapshot,
 )
+from nakama_kun.orchestration.goal_satisfaction import is_retrieval_task
 from nakama_kun.tools.command_policy import redact_command
 from nakama_kun.tools.interfaces import ToolResult
 from nakama_kun.tools.registry import ToolRegistry
@@ -191,7 +192,7 @@ class ToolRouter:
             return _invalid_arguments(schema_error, schema)
 
         # Retrieval Safety Enforcement
-        if task_type == "RETRIEVAL":
+        if is_retrieval_task(task_type):
             blocked_tool_names = {"write_file", "create_file", "delete_file", "mkdir", "replace_file_content", "multi_replace_file_content"}
             is_blocked_name = (
                 name in blocked_tool_names 

@@ -10,7 +10,11 @@ from nakama_kun.agents.base import BaseAgent
 from nakama_kun.agents.models import CoderHandoff
 from nakama_kun.ai.models.message import Message
 from nakama_kun.ai.services.chat_service import ChatService
-from nakama_kun.orchestration.goal_satisfaction import check_goal_satisfaction
+from nakama_kun.orchestration.goal_satisfaction import (
+    check_goal_satisfaction,
+    early_stop_enabled,
+    retrieval_goal_proven,
+)
 from nakama_kun.tools import ToolRegistry, ToolResult, ToolRouter
 
 
@@ -104,8 +108,11 @@ class CoderAgent(BaseAgent):
         plan = state.get("plan")
         plan_desc = plan.goal_summary if plan else "Execute target goal."
         
-        goal_satisfied = state.get("goal_satisfied", False)
         task_type = state.get("task_type") or "MODIFICATION"
+        # Recompute from evidence rather than trusting the flag: only a retrieval
+        # task whose requested targets are all proven may skip execution.
+        early_stop = early_stop_enabled()
+        goal_satisfied = early_stop and retrieval_goal_proven(state).goal_satisfied
 
         if goal_satisfied:
             logger.info("[CoderAgent] Goal is already satisfied. Skipping execution.")
@@ -153,9 +160,9 @@ class CoderAgent(BaseAgent):
             max(RESEARCH_THRESHOLD - research_actions_used, 0),
         )
         delivery_mode = state.get("delivery_mode", False)
-        failed_attempt_signatures = set(
-            (state.get("retry_memory") or {}).get("failed_attempt_signatures", [])
-        )
+        from nakama_kun.orchestration.retry_inputs import RetryGuard, workspace_root_of
+
+        retry_guard = RetryGuard(state, workspace_root_of(self.tool_registry, state.get("workspace_root")))
 
         early_stop_telemetry = state.get("early_stop_telemetry")
 
@@ -229,6 +236,7 @@ class CoderAgent(BaseAgent):
 
                 logger.info(f"[CoderAgent] Dispatching tool {final_name} with args: {final_arguments}")
                 error: str | None = None
+                repeat_blocked = False
 
                 if block_reason:
                     error = block_reason
@@ -248,9 +256,12 @@ class CoderAgent(BaseAgent):
                     logger.warning(
                         f"[CoderAgent] Blocked exploratory tool call {final_name} in delivery mode."
                     )
-                elif (
-                    previous_attempt and previous_attempt.get("last_result") is False
-                ) or signature in failed_attempt_signatures:
+                elif retry_guard.blocks(
+                    signature, [*state.get("tool_results", []), *new_tool_results]
+                ):
+                    # Same normalized call, and none of its relevant workspace
+                    # inputs changed since it failed: running it again is futile.
+                    repeat_blocked = True
                     error = (
                         "Identical tool call already failed. "
                         "WARNING: This action already failed. Choose a different strategy."
@@ -282,8 +293,15 @@ class CoderAgent(BaseAgent):
                     "last_result": success,
                     "last_error": error,
                 }
-                if not success:
-                    failed_attempt_signatures.add(signature)
+                failed_attempt = None
+                if not success and not repeat_blocked:
+                    failed_attempt = retry_guard.record(
+                        final_name,
+                        signature,
+                        final_arguments,
+                        error or content,
+                        [*state.get("tool_results", []), *new_tool_results],
+                    )
 
                 tool_result_msg = Message(
                     role="tool",
@@ -303,13 +321,15 @@ class CoderAgent(BaseAgent):
                 }
                 if result.metadata.get("write_snapshot"):
                     tool_record["write_snapshot"] = result.metadata["write_snapshot"]
+                if failed_attempt is not None:
+                    tool_record["failed_attempt"] = failed_attempt
                 new_tool_results.append(tool_record)
 
-                if success and not goal_satisfied:
+                if success and early_stop and not goal_satisfied:
                     gsr = check_goal_satisfaction(
                         task=goal,
                         task_type=task_type,
-                        tool_outputs=new_tool_results,
+                        tool_outputs=[*state.get("tool_results", []), *new_tool_results],
                         evidence_store=state.get("evidence_store"),
                         execution_history=state.get("agent_history", []),
                     )

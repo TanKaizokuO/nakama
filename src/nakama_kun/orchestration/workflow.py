@@ -7,6 +7,11 @@ from loguru import logger
 
 from nakama_kun.ai.services.chat_service import ChatService
 from nakama_kun.ai.services.planner_service import PlannerService
+from nakama_kun.orchestration.goal_satisfaction import (
+    early_stop_enabled,
+    is_retrieval_task,
+    retrieval_goal_proven,
+)
 from nakama_kun.orchestration.nodes import (
     make_coder_agent_node,
     make_final_response_node,
@@ -31,6 +36,16 @@ def route_from_supervisor(state: AgentState) -> str | list[str]:
     elif status == "failed":
         logger.warning("[LangGraph] Supervisor marked task as failed. Routing to final response.")
         return "final_response"
+
+    # Proven-retrieval edge: once observed evidence covers every requested
+    # target, finish without another specialist round. Recomputed from the
+    # evidence, never from the bare ``goal_satisfied`` flag; only retrieval
+    # tasks qualify, so a modifying task can never early-stop past its gates.
+    if early_stop_enabled() and is_retrieval_task(state.get("task_type")):
+        proof = retrieval_goal_proven(state)
+        if proof.goal_satisfied:
+            logger.info(f"[LangGraph] Retrieval targets proven ({proof.explanation}). Routing to final response.")
+            return "final_response"
 
     # Limit retries to 3 attempts to prevent infinite agent loops
     retry_count = state.get("retry_count", 0)
@@ -99,23 +114,8 @@ def route_from_supervisor(state: AgentState) -> str | list[str]:
 
 def route_after_review(state: AgentState) -> str:
     """Determine the next node to route to based on QA review feedback and retries."""
-    from nakama_kun.orchestration.goal_satisfaction import check_goal_satisfaction
-    
-    goal = state.get("goal")
-    task_type = state.get("task_type") or "MODIFICATION"
-    tool_results = state.get("tool_results", [])
-    evidence_store = state.get("evidence_store")
-    agent_history = state.get("agent_history", [])
-    
-    gsr = check_goal_satisfaction(
-        task=goal,
-        task_type=task_type,
-        tool_outputs=tool_results,
-        evidence_store=evidence_store,
-        execution_history=agent_history,
-    )
-    
-    if gsr.goal_satisfied or state.get("goal_satisfied", False):
+    # Only proven targets bypass the rejection loop; the bare flag does not.
+    if early_stop_enabled() and retrieval_goal_proven(state).goal_satisfied:
         logger.info("[LangGraph] Goal satisfied. Bypassing QA rejection / retry routing to final response.")
         return "final_response"
 
@@ -216,7 +216,7 @@ def build_agent_graph(
     workflow = ConfiguredStateGraph(AgentState)
 
     # 1. Create nodes
-    planner_agent_node: Any = make_planner_agent_node(chat_service, tool_registry)
+    planner_agent_node: Any = make_planner_agent_node(chat_service, tool_registry, workspace_root)
     retriever_agent_node: Any = make_retriever_agent_node(chat_service, workspace_root)
     coder_agent_node: Any = make_coder_agent_node(chat_service, tool_registry, tool_router)
     test_agent_node: Any = make_test_agent_node(chat_service, tool_registry, tool_router)

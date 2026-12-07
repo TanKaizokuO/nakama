@@ -36,13 +36,18 @@ def _get_sqlite_conn() -> sqlite3.Connection:
     return conn
 
 
-def _run_query(query: str) -> str:
-    """Run a SQL query against the mock SQLite database or the configured PostgreSQL server."""
+def _run_query(query: str, params: tuple[str, ...] = ()) -> str:
+    """Run a SQL query against the mock SQLite database or the configured PostgreSQL server.
+
+    *params* are bound by the driver, never interpolated into *query*. The
+    PostgreSQL drivers tried here (psycopg2, psycopg, pg8000) all accept
+    ``%s`` placeholders; the SQLite mock uses ``?``.
+    """
     if _is_mock():
         try:
             conn = _get_sqlite_conn()
             cursor = conn.cursor()
-            cursor.execute(query)
+            cursor.execute(query, params)
             rows = cursor.fetchall()
             cols = [desc[0] for desc in cursor.description] if cursor.description else []
             conn.close()
@@ -72,7 +77,10 @@ def _run_query(query: str) -> str:
                     host=host, port=int(port), user=user, password=password, dbname=db
                 )
             cursor = conn.cursor()
-            cursor.execute(query)
+            if params:
+                cursor.execute(query, params)
+            else:
+                cursor.execute(query)
             rows = cursor.fetchall()
             cols = [desc[0] for desc in cursor.description] if cursor.description else []
             conn.close()
@@ -111,7 +119,12 @@ def postgres_describe_table(table_name: str) -> str:
         try:
             conn = _get_sqlite_conn()
             cursor = conn.cursor()
-            cursor.execute(f"PRAGMA table_info({table_name});")
+            # Table-valued pragma so the name is a bound parameter, not SQL text.
+            cursor.execute(
+                "SELECT cid, name, type, \"notnull\", dflt_value, pk "
+                "FROM pragma_table_info(?);",
+                (table_name,),
+            )
             rows = cursor.fetchall()
             conn.close()
             if not rows:
@@ -124,12 +137,12 @@ def postgres_describe_table(table_name: str) -> str:
         except Exception as e:
             return f"ERROR: SQLite mock describe failed: {e}"
 
-    query = f"""
+    query = """
         SELECT column_name, data_type, is_nullable
         FROM information_schema.columns
-        WHERE table_name = '{table_name}';
+        WHERE table_name = %s;
     """
-    return _run_query(query)
+    return _run_query(query, (table_name,))
 
 
 @mcp.tool()

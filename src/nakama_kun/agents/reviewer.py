@@ -110,7 +110,8 @@ class ReviewerAgent(BaseAgent):
     @property
     def review_history(self) -> list[Any]:
         """Returns the history of reviews performed by the reviewer."""
-        return self.memory.get("review_history", [])
+        history: list[Any] = self.memory.get("review_history", [])
+        return history
 
     async def review(self, state: dict[str, Any]) -> dict[str, Any]:
         logger.info("[ReviewerAgent] Starting review task...")

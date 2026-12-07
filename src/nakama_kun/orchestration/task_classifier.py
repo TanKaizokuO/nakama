@@ -30,7 +30,7 @@ class TaskType(StrEnum):
         if isinstance(other, str):
             return self.value.lower() == other.lower()
         if isinstance(other, Enum):
-            return self.value.lower() == other.value.lower()
+            return bool(self.value.lower() == other.value.lower())
         return super().__eq__(other)
 
     def __ne__(self, other: Any) -> bool:

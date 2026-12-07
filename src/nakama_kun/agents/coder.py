@@ -80,7 +80,8 @@ class CoderAgent(BaseAgent):
     @property
     def implementation_history(self) -> list[Any]:
         """Returns the history of implementations performed by the coder."""
-        return self.memory.get("implementation_history", [])
+        history: list[Any] = self.memory.get("implementation_history", [])
+        return history
 
     async def execute(self, state: dict[str, Any]) -> dict[str, Any]:
         from nakama_kun.orchestration.nodes import (

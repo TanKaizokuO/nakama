@@ -24,8 +24,8 @@ class WorkspaceContextBuilder:
         snapshot = None
         if snapshot_path.exists():
             try:
-                with open(snapshot_path, encoding="utf-8") as f:
-                    snapshot = ProjectSnapshot.model_validate_json(f.read())
+                with open(snapshot_path, encoding="utf-8") as snapshot_file:
+                    snapshot = ProjectSnapshot.model_validate_json(snapshot_file.read())
             except Exception as e:
                 from loguru import logger
                 logger.warning(f"Failed to load cached workspace snapshot: {e}")

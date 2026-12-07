@@ -39,7 +39,7 @@ def extract_pdf_text(pdf_path: Path) -> str:
         raise ValueError(f"Failed to parse PDF: {e}") from e
 
 
-def parse_document_structure(text: str) -> dict:
+def parse_document_structure(text: str) -> dict[str, str]:
     """
     Parse the document into sections (abstract, introduction, methods, etc.).
 
@@ -90,7 +90,7 @@ def parse_document_structure(text: str) -> dict:
     return section_text
 
 
-def identify_key_concepts(text: str) -> dict:
+def identify_key_concepts(text: str) -> dict[str, list[str]]:
     """
     Identify key concepts: generation techniques, detection methods, datasets, metrics, limitations.
 
@@ -124,7 +124,9 @@ def identify_key_concepts(text: str) -> dict:
     return concepts
 
 
-def generate_plain_explanation(document_structure: dict, key_concepts: dict) -> str:
+def generate_plain_explanation(
+    document_structure: dict[str, str], key_concepts: dict[str, list[str]]
+) -> str:
     """
     Compile a plain-language explanation of the document.
 

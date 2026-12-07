@@ -36,14 +36,8 @@ def _get_sqlite_conn() -> sqlite3.Connection:
     return conn
 
 
-@mcp.tool()
-def postgres_query(query: str) -> str:
-    """Execute a read-only SQL query on the database.
-
-    Permissions: db_query
-    Categories: database, postgres
-    Usage: Run SELECT queries to inspect database state.
-    """
+def _run_query(query: str) -> str:
+    """Run a SQL query against the mock SQLite database or the configured PostgreSQL server."""
     if _is_mock():
         try:
             conn = _get_sqlite_conn()
@@ -95,6 +89,17 @@ def postgres_query(query: str) -> str:
 
 
 @mcp.tool()
+def postgres_query(query: str) -> str:
+    """Execute a read-only SQL query on the database.
+
+    Permissions: db_query
+    Categories: database, postgres
+    Usage: Run SELECT queries to inspect database state.
+    """
+    return _run_query(query)
+
+
+@mcp.tool()
 def postgres_describe_table(table_name: str) -> str:
     """Describe the schema of a specific table.
 
@@ -124,7 +129,7 @@ def postgres_describe_table(table_name: str) -> str:
         FROM information_schema.columns
         WHERE table_name = '{table_name}';
     """
-    return postgres_query(query)
+    return _run_query(query)
 
 
 @mcp.tool()
@@ -152,7 +157,7 @@ def postgres_list_tables() -> str:
         FROM information_schema.tables
         WHERE table_schema = 'public';
     """
-    return postgres_query(query)
+    return _run_query(query)
 
 
 if __name__ == "__main__":

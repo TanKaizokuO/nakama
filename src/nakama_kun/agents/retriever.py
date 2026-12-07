@@ -27,7 +27,8 @@ class RetrieverAgent(BaseAgent):
     @property
     def retrieval_history(self) -> list[Any]:
         """Returns the history of retrievals performed by the retriever."""
-        return self.memory.get("retrieval_history", [])
+        history: list[Any] = self.memory.get("retrieval_history", [])
+        return history
 
     async def execute(self, state: dict[str, Any]) -> dict[str, Any]:
         logger.info("[RetrieverAgent] Starting repository retrieval and dependency analysis...")

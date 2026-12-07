@@ -300,12 +300,14 @@ class AgentMode(BaseMode):
 
         # ── Telemetry subscription ─────────────────────────────────────
         from queue import Queue
-        telemetry_queue: Queue = Queue()
-        telemetry_events: collections.deque = collections.deque(maxlen=200)
-        last_rag_event = [None]
-        last_mcp_event = [None]
 
-        def _handle_telemetry(event: Any) -> None:
+        from nakama_kun.telemetry.events import TelemetryEvent
+        telemetry_queue: Queue[TelemetryEvent] = Queue()
+        telemetry_events: collections.deque[TelemetryEvent] = collections.deque(maxlen=200)
+        last_rag_event: list[TelemetryEvent | None] = [None]
+        last_mcp_event: list[TelemetryEvent | None] = [None]
+
+        def _handle_telemetry(event: TelemetryEvent) -> None:
             telemetry_queue.put(event)
 
         from nakama_kun.telemetry.event_bus import telemetry_bus

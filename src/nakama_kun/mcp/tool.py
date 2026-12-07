@@ -62,15 +62,15 @@ class MCPTool(BaseTool):
         return self.parameters
 
     @property
-    def permissions(self) -> list[str]:  # type: ignore[override]
+    def permissions(self) -> list[str]:
         return self._parse_metadata("Permissions") or [f"{self.server_name}_access"]
 
     @property
-    def categories(self) -> list[str]:  # type: ignore[override]
+    def categories(self) -> list[str]:
         return self._parse_metadata("Categories") or [self.server_name]
 
     @property
-    def usage_description(self) -> str:  # type: ignore[override]
+    def usage_description(self) -> str:
         return self._parse_metadata_str("Usage") or self.description
 
     def _parse_metadata(self, key: str) -> list[str] | None:

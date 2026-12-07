@@ -27,15 +27,15 @@ class MCPToolAdapter(BaseTool):
         return self.mcp_tool.parameters
 
     @property
-    def permissions(self) -> list[str]:  # type: ignore[override]
+    def permissions(self) -> list[str]:
         return self._parse_metadata("Permissions") or [f"{self.mcp_tool.server_name}_access"]
 
     @property
-    def categories(self) -> list[str]:  # type: ignore[override]
+    def categories(self) -> list[str]:
         return self._parse_metadata("Categories") or [self.mcp_tool.server_name]
 
     @property
-    def usage_description(self) -> str:  # type: ignore[override]
+    def usage_description(self) -> str:
         return self._parse_metadata_str("Usage") or self.description
 
     def _parse_metadata(self, key: str) -> list[str] | None:

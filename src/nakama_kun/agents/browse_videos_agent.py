@@ -4,12 +4,22 @@ import os
 import platform
 from datetime import datetime
 from pathlib import Path
+from typing import TypedDict
 
 from nakama_kun.utils.file_helpers import (
     format_size,
     get_home_dir,
     get_video_extensions,
 )
+
+
+class VideoFileInfo(TypedDict):
+    """Metadata for one video file found in the Videos folder."""
+
+    name: str
+    path: str
+    size: int
+    modified: str
 
 
 def get_videos_folder_path() -> Path | None:
@@ -34,13 +44,13 @@ def get_videos_folder_path() -> Path | None:
 
 def list_videos(
     folder_path: Path, extensions: list[str] | None = None, recursive: bool = False
-) -> list[dict[str, object]]:
+) -> list[VideoFileInfo]:
     """List video files in the given folder.
     Returns a list of dicts with 'name', 'path', 'size', 'modified' keys.
     """
     if extensions is None:
         extensions = get_video_extensions()
-    video_files = []
+    video_files: list[VideoFileInfo] = []
     # Use rglob if recursive, else glob
     pattern = "**/*" if recursive else "*"
     for item in folder_path.glob(pattern):
@@ -57,7 +67,7 @@ def list_videos(
     return video_files
 
 
-def generate_report(video_files: list[dict[str, object]], folder_path: Path) -> str:
+def generate_report(video_files: list[VideoFileInfo], folder_path: Path) -> str:
     """Generate a human-readable summary report of video files."""
     if not video_files:
         return f"The folder '{folder_path}' contains no video files."

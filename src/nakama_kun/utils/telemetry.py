@@ -8,9 +8,13 @@ import os
 import re
 import threading
 import time
-from typing import Any
+from collections.abc import Iterator
+from typing import TYPE_CHECKING, Any
 
 from loguru import logger
+
+if TYPE_CHECKING:
+    from loguru import Record
 
 # Central request tracing context variables
 request_id_ctx: contextvars.ContextVar[str | None] = contextvars.ContextVar("request_id", default=None)
@@ -18,7 +22,7 @@ session_id_ctx: contextvars.ContextVar[str | None] = contextvars.ContextVar("ses
 request_start_time_ctx: contextvars.ContextVar[float | None] = contextvars.ContextVar("request_start_time", default=None)
 
 
-def patch_record(record: dict[str, Any]) -> None:
+def patch_record(record: Record) -> None:
     """Loguru patcher to dynamically inject the request ID prefix [REQ:xxxxxx]."""
     req_id = request_id_ctx.get()
     if req_id:
@@ -33,7 +37,7 @@ logger.configure(patcher=patch_record)
 
 
 @contextlib.contextmanager
-def request_context(query: str, session_id: str | None = None, workflow: str = "general"):
+def request_context(query: str, session_id: str | None = None, workflow: str = "general") -> Iterator[str]:
     """Context manager to scope a user request, auto-generate tracing IDs, and emit lifecycle events."""
     import uuid
 
@@ -140,7 +144,7 @@ class TelemetryCollector:
     _lock = threading.Lock()
     _instance: TelemetryCollector | None = None
 
-    def __new__(cls, *args, **kwargs):
+    def __new__(cls, *args: Any, **kwargs: Any) -> TelemetryCollector:
         with cls._lock:
             if cls._instance is None:
                 cls._instance = super().__new__(cls)

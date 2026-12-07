@@ -177,10 +177,10 @@ class MCPManager:
             for loaded_name in self._tools_loaded:
                 s = self.registry.get_server(loaded_name)
                 if s:
-                    for t in s.tools:
-                        seen_names.add(t.name)
+                    for registered_tool in s.tools:
+                        seen_names.add(registered_tool.name)
 
-            mcp_tools = []
+            mcp_tools: list[MCPTool] = []
             for t in tools:
                 orig_name = t.name
                 target_name = orig_name

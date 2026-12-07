@@ -21,7 +21,7 @@ def get_video_extensions() -> list[str]:
     return [".mp4", ".mov", ".avi", ".mkv", ".webm", ".flv", ".wmv", ".m4v", ".3gp", ".ogv"]
 
 
-def format_size(size_bytes: int) -> str:
+def format_size(size_bytes: float) -> str:
     """Convert bytes to human-readable format (e.g., 1.23 MB)."""
     for unit in ("B", "KB", "MB", "GB", "TB"):
         if size_bytes < 1024.0:

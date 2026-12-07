@@ -21,14 +21,8 @@ def _clean_html(html: str) -> str:
     return text.strip()
 
 
-@mcp.tool()
-def browser_open(url: str) -> str:
-    """Open a URL and return parsed textual content.
-
-    Permissions: web_access
-    Categories: web, browser
-    Usage: Open a web page and read its text.
-    """
+def _open_url(url: str) -> str:
+    """Fetch a URL and return its readable text, or an ERROR string."""
     if _is_mock():
         return f"MOCK: Content from '{url}': Welcome to mock web page. This is mock browser content."
 
@@ -42,6 +36,17 @@ def browser_open(url: str) -> str:
             return _clean_html(html)
     except Exception as e:
         return f"ERROR: Failed to open '{url}': {e}"
+
+
+@mcp.tool()
+def browser_open(url: str) -> str:
+    """Open a URL and return parsed textual content.
+
+    Permissions: web_access
+    Categories: web, browser
+    Usage: Open a web page and read its text.
+    """
+    return _open_url(url)
 
 
 @mcp.tool()
@@ -90,7 +95,7 @@ def browser_extract_content(url: str) -> str:
     Categories: web, browser
     Usage: Extract clean readable body text from a webpage.
     """
-    return browser_open(url)
+    return _open_url(url)
 
 
 if __name__ == "__main__":

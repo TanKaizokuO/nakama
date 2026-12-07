@@ -458,7 +458,7 @@ async def run_web_agent_flow(websocket: WebSocket, ctx: Any, text: str) -> None:
                 if rag_context:
                     initial_messages.append(Message(role="system", content=rag_context))
 
-            initial_state = {
+            initial_state: dict[str, Any] = {
                 "goal": text,
                 "plan": None,
                 "required_artifacts": [],

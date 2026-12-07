@@ -43,8 +43,8 @@ class SupervisorAgent(BaseAgent):
         failure_rates = dict(telemetry.get("failure_rates") or {})
 
         # Track total runs vs failed runs for failure rate calculation
-        run_counts = {}
-        fail_counts = {}
+        run_counts: dict[str, int] = {}
+        fail_counts: dict[str, int] = {}
 
         # Scan agent history to rebuild run statistics and failures
         for h in history:

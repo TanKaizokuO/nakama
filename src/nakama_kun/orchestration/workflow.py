@@ -50,7 +50,7 @@ def route_from_supervisor(state: AgentState) -> str | list[str]:
         return "final_response"
 
     # Get the latest supervisor scheduling decisions
-    next_agents = []
+    next_agents: list[str] = []
     for h in reversed(history):
         if h.get("agent") == "SupervisorAgent":
             handoff = h.get("handoff") or {}
@@ -165,7 +165,7 @@ def wrap_node_with_telemetry(node_name: str, node_func: Any) -> Any:
 
     from nakama_kun.utils.telemetry import TelemetryCollector
 
-    async def wrapper(state: Any, config: RunnableConfig = None) -> Any:
+    async def wrapper(state: Any, config: RunnableConfig | None = None) -> Any:
         TelemetryCollector.get_instance().mark_node_running(node_name)
         
         # Log ingress indicators
@@ -192,9 +192,9 @@ def wrap_node_with_telemetry(node_name: str, node_func: Any) -> Any:
     return wrapper
 
 
-class ConfiguredStateGraph(StateGraph):
+class ConfiguredStateGraph(StateGraph[AgentState]):
     """Subclass of StateGraph that automatically sets a default recursion limit of 20 when compiled."""
-    def compile(self, *args, **kwargs) -> Any:
+    def compile(self, *args: Any, **kwargs: Any) -> Any:
         compiled = super().compile(*args, **kwargs)
         if not hasattr(compiled, "config") or compiled.config is None:
             compiled.config = {}

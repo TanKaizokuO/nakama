@@ -37,7 +37,8 @@ class PlannerAgent(BaseAgent):
     @property
     def successful_plans(self) -> list[Any]:
         """Returns the history of plans that were successfully executed/approved."""
-        return self.memory.get("successful_plans", [])
+        plans: list[Any] = self.memory.get("successful_plans", [])
+        return plans
 
     def _build_tool_capability_summary(self) -> str:
         summary_lines = ["### Available Tools and Capability Summary\n"]

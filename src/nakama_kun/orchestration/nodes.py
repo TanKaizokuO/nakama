@@ -1121,7 +1121,8 @@ def make_reviewer_node(chat_service: ChatService, workspace_root: str | None = N
             settings = MemorySettings()
             if settings.memory_enabled:
                 store = SQLiteMemoryStore(settings.memory_db_path)
-                root_dir = workspace_root or state.get("workspace_root") or os.getcwd()
+                state_root = state.get("workspace_root")
+                root_dir = workspace_root or (state_root if isinstance(state_root, str | Path) else None) or os.getcwd()
                 manager = MemoryManager(store, workspace_root=root_dir)
                 
                 goal = state.get("goal", "")

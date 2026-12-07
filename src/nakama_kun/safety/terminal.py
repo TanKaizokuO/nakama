@@ -57,3 +57,28 @@ class TerminalApprovalProvider(ApprovalProvider):
             self.console.print("[bold green]✓ Change approved and applied.[/bold green]\n")
 
         return bool(approved)
+
+
+class TerminalCommandApprover:
+    """Asks the terminal user to approve an approval-required shell command."""
+
+    def __init__(self, console: Console | None = None) -> None:
+        self.console = console or Console()
+
+    async def approve_command(self, cmd: str, reason: str) -> bool:
+        from nakama_kun.tools.command_policy import redact_command
+
+        self.console.print(
+            Panel(
+                redact_command(cmd),
+                title=f"[bold yellow]Command needs approval: {reason}[/bold yellow]",
+                border_style="yellow",
+            )
+        )
+        try:
+            approved = await questionary.confirm(
+                "Run this command?", default=False
+            ).ask_async()
+        except (KeyboardInterrupt, EOFError):
+            approved = False
+        return bool(approved)

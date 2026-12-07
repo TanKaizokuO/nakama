@@ -31,14 +31,17 @@ All file modifications (creations, edits, deletions) proposed by the agent route
 
 ## 3. Command Execution Safety
 
-Shell commands executed via `run_command` are scrutinized:
+Shell commands executed via `run_command` pass a pre-execution policy (allow / approval
+required / deny), run in their own process group with a timeout, bounded output and an
+allow-listed environment. Approval is terminal-only; non-interactive modes (Telegram, web,
+benchmark) refuse approval-required commands without starting a process. Details, the trust
+boundary and the unsupported command forms are in [SECURITY.md](SECURITY.md).
 
-- **Banned Command Patterns**: The router blocks any shell command that matches mutating/destructive operations during **RETRIEVAL** tasks:
-  - **Installers**: `pip install`, `npm install`, `yarn add`, `pnpm add`, `cargo install`, `apt-get install`, etc.
-  - **Git Operations**: `git add`, `git commit`, `git push`, etc.
-  - **File Mutations**: `touch`, `rm`, `mv`, `cp`, `chmod`, `chown`, `tee`, `sed`.
-  - **Redirects**: Output redirection (`>` or `>>`) to files.
-- **Resource Constraints**: Shell executions are bounded by timeouts (default `30` seconds) using `subprocess.run(timeout=timeout)` to prevent hangs.
+- **Retrieval guard**: in addition, the router blocks mutating commands during **RETRIEVAL**
+  tasks (installers, mutating `git` operations, `touch`/`rm`/`mv`/`cp`/`chmod`/`chown`/`tee`/`sed`,
+  and output redirection to files).
+- **Not a sandbox**: commands run as the user, on the host. The policy and the workspace `cwd`
+  do not isolate the filesystem or network.
 
 ---
 
@@ -64,5 +67,5 @@ The cognitive verification workflow triggers [SecurityAgent](file:///home/tankai
 | :--- | :--- | :--- |
 | **Path Traversal / Escape** | Reading or overwriting system files outside workspace root. | Enforced `assert_within_workspace` resolver constraints on all file tools. |
 | **Malicious Code Modification** | Injecting vulnerabilities or backdoors into the project. | Mandatory Unified Diff review and human confirmation gates. |
-| **Destructive Commands** | Host resource wiping, unsafe installs. | Regex-based command blocklist, timeout-guarded shells, and SecurityAgent audits. |
+| **Destructive Commands** | Host resource wiping, unsafe installs. | Pre-execution command policy with terminal-only approval, process-group timeouts, bounded output and a scrubbed environment (see [SECURITY.md](SECURITY.md)); SecurityAgent audits. Not a sandbox. |
 | **Secrets Leaking** | Committing private credentials or API keys. | SecurityAgent credentials detector scanner flags and blocks approvals. |

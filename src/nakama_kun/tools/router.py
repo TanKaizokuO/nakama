@@ -22,6 +22,7 @@ from nakama_kun.orchestration.evidence import (
     fingerprint_file,
     make_write_snapshot,
 )
+from nakama_kun.tools.command_policy import redact_command
 from nakama_kun.tools.interfaces import ToolResult
 from nakama_kun.tools.registry import ToolRegistry
 from nakama_kun.tools.safety import assert_within_workspace
@@ -203,7 +204,10 @@ class ToolRouter:
                 cmd = parsed_args.get("cmd", "")
                 reason_detail = is_mutating_command(cmd)
                 if reason_detail:
-                    reason = f"Blocked: {reason_detail} is prohibited in RETRIEVAL tasks. Command: '{cmd}'"
+                    reason = (
+                        f"Blocked: {reason_detail} is prohibited in RETRIEVAL tasks. "
+                        f"Command: '{redact_command(cmd)}'"
+                    )
                     
             if reason:
                 violation = {
@@ -230,10 +234,13 @@ class ToolRouter:
             except Exception as e:
                 resolved_path = f"Error resolving path: {e}"
 
+        log_args = parsed_args
+        if name == "run_command" and isinstance(parsed_args.get("cmd"), str):
+            log_args = {**parsed_args, "cmd": redact_command(parsed_args["cmd"])}
         logger.info(
             f"Requested tool: {name}\n"
             f"Resolved tool: {tool.__class__.__name__}\n"
-            f"Arguments: {parsed_args}\n"
+            f"Arguments: {log_args}\n"
             f"Workspace root: {workspace_root}\n"
             f"Resolved path: {resolved_path}"
         )

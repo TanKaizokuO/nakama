@@ -14,9 +14,8 @@ Covers:
 
 from __future__ import annotations
 
-import subprocess
+import json
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 
@@ -232,10 +231,34 @@ class TestRunCommandTool:
     @pytest.mark.anyio
     async def test_timeout_raises_command_timeout_error(self, tmp_path: Path) -> None:
         tool = RunCommandTool(cwd=str(tmp_path))
-        with patch("subprocess.run") as mock_run:
-            mock_run.side_effect = subprocess.TimeoutExpired(cmd="sleep 99", timeout=1)
-            with pytest.raises(CommandTimeoutError):
-                await tool.execute(cmd="sleep 99", timeout=1)
+        with pytest.raises(CommandTimeoutError):
+            await tool.execute(cmd="python -c 'import time; time.sleep(30)'", timeout=1)
+
+    @pytest.mark.anyio
+    async def test_result_keeps_stdout_stderr_and_exit_code(self, tmp_path: Path) -> None:
+        tool = RunCommandTool(cwd=str(tmp_path))
+        result = await tool.execute(cmd="echo out && echo err >&2 && exit 3")
+        assert not result.success
+        data = json.loads(result.output or "{}")
+        assert data == {"success": False, "exit_code": 3, "stdout": "out\n", "stderr": "err\n"}
+
+    @pytest.mark.anyio
+    async def test_approved_missing_program_reports_exit_127(self, tmp_path: Path) -> None:
+        class _Yes:
+            async def approve_command(self, cmd: str, reason: str) -> bool:
+                return True
+
+        tool = RunCommandTool(cwd=str(tmp_path), approver=_Yes())
+        result = await tool.execute(cmd="no-such-program-xyz --version")
+        assert not result.success
+        assert json.loads(result.output or "{}")["exit_code"] == 127
+
+    @pytest.mark.anyio
+    async def test_policy_denial_returns_error_without_running(self, tmp_path: Path) -> None:
+        tool = RunCommandTool(cwd=str(tmp_path))
+        result = await tool.execute(cmd="touch ok.txt && sudo touch /root/x")
+        assert not result.success and "POLICY_DENIED" in (result.error or "")
+        assert not (tmp_path / "ok.txt").exists()
 
     @pytest.mark.anyio
     async def test_missing_cmd_returns_error(self, tmp_path: Path) -> None:

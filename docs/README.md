@@ -16,6 +16,7 @@ The following table catalogs all technical manuals and design documents detailin
 | 🔄 [Retry & Fallback Mechanics](file:///home/tankaizokuo/Code/Nakama-Kun/docs/RETRY_SYSTEM.md) | LangGraph loop transitions, `RetryMemory` structure, state serialization, and duplicate action checks via cryptographic signatures. |
 | 🔧 [Tool Calling Framework](file:///home/tankaizokuo/Code/Nakama-Kun/docs/TOOLS.md) | Schemas, dynamic parameter dispatchers, execution timeouts, and safety scopes for workspace manipulation tools. |
 | 🛡️ [System Safety & Security](file:///home/tankaizokuo/Code/Nakama-Kun/docs/SAFETY.md) | Path traversal protection, `difflib`-based proposal validation, command execution blocklists, and human-in-the-loop approvals. |
+| 🔒 [Security: Trust Boundary & Command Policy](SECURITY.md) | What `run_command` allows, asks about and refuses; terminal-only approval; process-group cleanup, output cap and environment scrub; what is *not* isolated. |
 | 🧠 [Memory & Context Systems](file:///home/tankaizokuo/Code/Nakama-Kun/docs/MEMORY.md) | Persistent SQLite workspace experience schemas, user preference scores, and dynamic planning prompt injections. |
 | 🔍 [RAG Pipeline Manual](file:///home/tankaizokuo/Code/Nakama-Kun/docs/RAG.md) | Chunk segmentation rules (800-1200 chars), ONNX-based local embedders, token-budget context assemblies, and vector sync controls. |
 | 🔌 [MCP Server Integration](file:///home/tankaizokuo/Code/Nakama-Kun/docs/MCP.md) | Stdio JSON-RPC subprocess protocol handling, namespace collision resolution, and MCP server health validation. |

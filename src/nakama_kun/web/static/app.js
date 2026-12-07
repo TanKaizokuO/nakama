@@ -1,13 +1,12 @@
 // Global Variables & Setup
 let ws = null;
 let currentMode = 'ask'; // 'ask', 'plan', or 'agent'
-let webToken = '';
 let activeAgentMessageElement = null;
 let activeAgentMessageText = '';
 
 // Initialize application on load
-document.addEventListener('DOMContentLoaded', () => {
-  setupAuthentication();
+document.addEventListener('DOMContentLoaded', async () => {
+  await setupAuthentication();
   setupSidebarNavigation();
   setupModeSelector();
   setupConsoleInput();
@@ -19,20 +18,36 @@ document.addEventListener('DOMContentLoaded', () => {
   fetchInitialStatus();
 });
 
-// Auth Setup: retrieve token from URL parameters or local storage
-function setupAuthentication() {
-  const urlParams = new URLSearchParams(window.location.search);
-  const tokenFromUrl = urlParams.get('token');
-  
-  if (tokenFromUrl) {
-    webToken = tokenFromUrl;
-    localStorage.setItem('nakama_web_token', tokenFromUrl);
-    // Clean up URL query parameters
-    const newUrl = window.location.protocol + '//' + window.location.host + window.location.pathname;
-    window.history.replaceState({ path: newUrl }, '', newUrl);
-  } else {
-    webToken = localStorage.getItem('nakama_web_token') || '';
+// Auth Setup. The session lives only in an HttpOnly, SameSite=Strict cookie
+// that this script cannot read. If there is no valid session yet, ask for the
+// one-time sign-in code printed on the server terminal and POST it (same-origin,
+// in the body) to /api/session. No credential is kept in the URL or in storage.
+async function hasSession() {
+  const res = await fetch('/api/status', { credentials: 'same-origin' });
+  return res.ok;
+}
+
+async function setupAuthentication() {
+  // Drop any credential a stale bookmark may still carry in the URL.
+  if (window.location.search || window.location.hash) {
+    window.history.replaceState(null, '', window.location.pathname);
   }
+  if (await hasSession()) return;
+
+  let message = 'Enter the one-time sign-in code shown in the nakama_kun terminal:';
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const code = (window.prompt(message) || '').trim();
+    if (!code) break;
+    const res = await fetch('/api/session', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code }),
+    });
+    if (res.ok) return;
+    message = 'That code was invalid, expired, or already used. Try again (or restart the server for a new one):';
+  }
+  showToast('🔒 Not signed in. Restart the server to get a new sign-in code.', 'danger');
 }
 
 // Fetch general configuration status
@@ -74,14 +89,11 @@ async function fetchInitialStatus() {
   }
 }
 
-// REST API Request Wrapper with Token Headers
+// REST API Request Wrapper (session cookie is sent automatically, same-origin only)
 async function apiRequest(url, options = {}) {
-  const headers = options.headers || {};
-  headers['X-Web-Token'] = webToken;
-  
-  const res = await fetch(url, { ...options, headers });
+  const res = await fetch(url, { ...options, credentials: 'same-origin' });
   if (res.status === 401) {
-    showToast('🔒 Unauthorized. Please provide a valid session token.', 'danger');
+    showToast('🔒 Session expired or missing. Reload the page to sign in again.', 'danger');
     throw new Error('Unauthorized');
   }
   if (!res.ok) {
@@ -94,7 +106,8 @@ async function apiRequest(url, options = {}) {
 // WebSocket Connection Setup
 function connectWebSocket() {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const wsUrl = `${protocol}//${window.location.host}/api/ws/agent?token=${webToken}`;
+  // The browser sends the session cookie and Origin with the handshake.
+  const wsUrl = `${protocol}//${window.location.host}/api/ws/agent`;
   
   ws = new WebSocket(wsUrl);
   
@@ -749,11 +762,7 @@ function setupTelemetryDashboard() {
 
 async function loadTelemetryMetrics() {
   try {
-    const headers = { 'Content-Type': 'application/json' };
-    const tokenInput = document.getElementById('auth-token-input');
-    if (tokenInput && tokenInput.value) headers['X-Auth-Token'] = tokenInput.value;
-
-    const res = await fetch('/api/telemetry/metrics', { headers });
+    const res = await fetch('/api/telemetry/metrics', { credentials: 'same-origin' });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     renderTelemetryMetrics(data);

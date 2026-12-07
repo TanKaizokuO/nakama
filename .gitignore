@@ -62,3 +62,7 @@ dmypy.json
 .nakama_rag/
 .nakama_memory_vectors/
 
+
+# Benchmark: local replay runs are not committed; only the pinned baseline is.
+bench/results/*
+!bench/results/08cb770/

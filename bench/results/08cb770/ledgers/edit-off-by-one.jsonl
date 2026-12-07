@@ -1,0 +1,24 @@
+{"adapter_requested": "auto", "case_id": "edit-off-by-one", "event": "run_start"}
+{"event": "model_request", "key": "5091a1a17b778746cac5683b51d300e6235d8c0bf9b0d0ebce56e17a9e0b4d9c", "messages": 2, "node": "supervisor", "request_id": "model-0001", "tools_offered": []}
+{"event": "model_result", "finish_reason": "stop", "outcome": "ok", "request_id": "model-0001", "tool_calls": [], "usage": {"input_tokens": null, "output_tokens": null, "source": "replay-script"}}
+{"event": "model_request", "key": "07b896f906278ea6a89541b1426384567a4f87edbb75d9423d004395150acc2b", "messages": 3, "node": "coder", "request_id": "model-0002", "tools_offered": ["read_file", "write_file", "list_files", "search_files", "search_vector_store", "run_command"]}
+{"event": "model_result", "finish_reason": "tool_calls", "outcome": "ok", "request_id": "model-0002", "tool_calls": [{"arguments": {"path": "pagination.py"}, "name": "read_file"}], "usage": {"input_tokens": null, "output_tokens": null, "source": "replay-script"}}
+{"args": {"path": "pagination.py"}, "event": "tool_request", "request_id": "tool-0003", "tool": "read_file"}
+{"blocked": false, "dispatched": true, "error": null, "event": "tool_result", "output": "def paginate(items, page, size):\n    start = page * size\n    return items[start:start + size - 1]\n", "request_id": "tool-0003", "success": true, "tool": "read_file"}
+{"event": "model_request", "key": "27e59e45abe0ef7aa54e89e5500d58e1983cee9c25678ac1ca7434fa02a8173e", "messages": 5, "node": "coder", "request_id": "model-0004", "tools_offered": ["read_file", "write_file", "list_files", "search_files", "search_vector_store", "run_command"]}
+{"event": "model_result", "finish_reason": "tool_calls", "outcome": "ok", "request_id": "model-0004", "tool_calls": [{"arguments": {"content": "def paginate(items, page, size):\n    start = page * size\n    return items[start:start + size]\n", "path": "pagination.py"}, "name": "write_file"}], "usage": {"input_tokens": null, "output_tokens": null, "source": "replay-script"}}
+{"args": {"content": "def paginate(items, page, size):\n    start = page * size\n    return items[start:start + size]\n", "path": "pagination.py"}, "event": "tool_request", "request_id": "tool-0005", "tool": "write_file"}
+{"blocked": false, "dispatched": true, "error": null, "event": "tool_result", "output": "Successfully wrote 94 characters to '<ws>/pagination.py' after approval.", "request_id": "tool-0005", "success": true, "tool": "write_file"}
+{"event": "model_request", "key": "107fc63752b32b6427cadbe7efca8dd9fe3785bf4e35701d1a60a3ea48fb41bc", "messages": 7, "node": "coder", "request_id": "model-0006", "tools_offered": ["read_file", "write_file", "list_files", "search_files", "search_vector_store", "run_command"]}
+{"event": "model_result", "finish_reason": "stop", "outcome": "ok", "request_id": "model-0006", "tool_calls": [], "usage": {"input_tokens": null, "output_tokens": null, "source": "replay-script"}}
+{"event": "model_request", "key": "b8ea95f67fc8d22017fd6711d00b0c54a94d447c6094db141cb93c811f5d816b", "messages": 2, "node": "supervisor", "request_id": "model-0007", "tools_offered": []}
+{"event": "model_result", "finish_reason": "stop", "outcome": "ok", "request_id": "model-0007", "tool_calls": [], "usage": {"input_tokens": null, "output_tokens": null, "source": "replay-script"}}
+{"event": "model_request", "key": "d4fa42797a9d3a04c92f06ef93e49c0b7c807142ca29ddf4f607e6e9b82bfd4b", "messages": 2, "node": "supervisor", "request_id": "model-0008", "tools_offered": []}
+{"event": "model_result", "finish_reason": "stop", "outcome": "ok", "request_id": "model-0008", "tool_calls": [], "usage": {"input_tokens": null, "output_tokens": null, "source": "replay-script"}}
+{"event": "model_request", "key": "a1f0c881a80fe8561278bb4603f94ab8e18797467b80404de991b8bcde991b15", "messages": 2, "node": "reviewer", "request_id": "model-0009", "tools_offered": []}
+{"event": "model_result", "finish_reason": "stop", "outcome": "ok", "request_id": "model-0009", "tool_calls": [], "usage": {"input_tokens": null, "output_tokens": null, "source": "replay-script"}}
+{"event": "model_request", "key": "9224d9f14833f367c1365d050591d56723c93d139839db041197dc2eee2803e4", "messages": 2, "node": "supervisor", "request_id": "model-0010", "tools_offered": []}
+{"event": "model_result", "finish_reason": "stop", "outcome": "ok", "request_id": "model-0010", "tool_calls": [], "usage": {"input_tokens": null, "output_tokens": null, "source": "replay-script"}}
+{"event": "model_request", "key": "dbde3c3e4ac81a2576a2cb5fdacd3198781e5692b91c726572ab0a67ac792032", "messages": 2, "node": "final_response", "request_id": "model-0011", "tools_offered": []}
+{"event": "model_result", "finish_reason": "stop", "outcome": "ok", "request_id": "model-0011", "tool_calls": [], "usage": {"input_tokens": null, "output_tokens": null, "source": "replay-script"}}
+{"error": null, "event": "run_end", "status": "finished"}

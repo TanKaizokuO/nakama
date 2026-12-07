@@ -1,0 +1,24 @@
+{"adapter_requested": "auto", "case_id": "edit-new-function", "event": "run_start"}
+{"event": "model_request", "key": "5091a1a17b778746cac5683b51d300e6235d8c0bf9b0d0ebce56e17a9e0b4d9c", "messages": 2, "node": "supervisor", "request_id": "model-0001", "tools_offered": []}
+{"event": "model_result", "finish_reason": "stop", "outcome": "ok", "request_id": "model-0001", "tool_calls": [], "usage": {"input_tokens": null, "output_tokens": null, "source": "replay-script"}}
+{"event": "model_request", "key": "07b896f906278ea6a89541b1426384567a4f87edbb75d9423d004395150acc2b", "messages": 3, "node": "coder", "request_id": "model-0002", "tools_offered": ["read_file", "write_file", "list_files", "search_files", "search_vector_store", "run_command"]}
+{"event": "model_result", "finish_reason": "tool_calls", "outcome": "ok", "request_id": "model-0002", "tool_calls": [{"arguments": {"path": "text_utils.py"}, "name": "read_file"}], "usage": {"input_tokens": null, "output_tokens": null, "source": "replay-script"}}
+{"args": {"path": "text_utils.py"}, "event": "tool_request", "request_id": "tool-0003", "tool": "read_file"}
+{"blocked": false, "dispatched": true, "error": null, "event": "tool_result", "output": "def shout(s):\n    return s.upper() + '!'\n", "request_id": "tool-0003", "success": true, "tool": "read_file"}
+{"event": "model_request", "key": "d65f4273f078230ca0051c518d540d9fc7281c91f4cf3da52f94a4997a848f23", "messages": 5, "node": "coder", "request_id": "model-0004", "tools_offered": ["read_file", "write_file", "list_files", "search_files", "search_vector_store", "run_command"]}
+{"event": "model_result", "finish_reason": "tool_calls", "outcome": "ok", "request_id": "model-0004", "tool_calls": [{"arguments": {"content": "def shout(s):\n    return s.upper() + '!'\n\n\ndef slugify(text):\n    return '-'.join(text.lower().split())\n", "path": "text_utils.py"}, "name": "write_file"}], "usage": {"input_tokens": null, "output_tokens": null, "source": "replay-script"}}
+{"args": {"content": "def shout(s):\n    return s.upper() + '!'\n\n\ndef slugify(text):\n    return '-'.join(text.lower().split())\n", "path": "text_utils.py"}, "event": "tool_request", "request_id": "tool-0005", "tool": "write_file"}
+{"blocked": false, "dispatched": true, "error": null, "event": "tool_result", "output": "Successfully wrote 104 characters to '<ws>/text_utils.py' after approval.", "request_id": "tool-0005", "success": true, "tool": "write_file"}
+{"event": "model_request", "key": "941ce38857c3dab3fe183e1e04b014cc6a85a63771d165e2e9478f3b5e4b66e3", "messages": 7, "node": "coder", "request_id": "model-0006", "tools_offered": ["read_file", "write_file", "list_files", "search_files", "search_vector_store", "run_command"]}
+{"event": "model_result", "finish_reason": "stop", "outcome": "ok", "request_id": "model-0006", "tool_calls": [], "usage": {"input_tokens": null, "output_tokens": null, "source": "replay-script"}}
+{"event": "model_request", "key": "a94e07362071657cad3b341d52697792cd4ddd8e544ba03880e563c5e629d394", "messages": 2, "node": "supervisor", "request_id": "model-0007", "tools_offered": []}
+{"event": "model_result", "finish_reason": "stop", "outcome": "ok", "request_id": "model-0007", "tool_calls": [], "usage": {"input_tokens": null, "output_tokens": null, "source": "replay-script"}}
+{"event": "model_request", "key": "20dc89027f2c7d35e465256fe325b68b8cebcdcf150e68f1b26b6a55af852105", "messages": 2, "node": "supervisor", "request_id": "model-0008", "tools_offered": []}
+{"event": "model_result", "finish_reason": "stop", "outcome": "ok", "request_id": "model-0008", "tool_calls": [], "usage": {"input_tokens": null, "output_tokens": null, "source": "replay-script"}}
+{"event": "model_request", "key": "e0c0848469f487489801162d02b6fb44cce6610c36fc4a1385fedf56d643ef11", "messages": 2, "node": "reviewer", "request_id": "model-0009", "tools_offered": []}
+{"event": "model_result", "finish_reason": "stop", "outcome": "ok", "request_id": "model-0009", "tool_calls": [], "usage": {"input_tokens": null, "output_tokens": null, "source": "replay-script"}}
+{"event": "model_request", "key": "9a53ffbe18c09b1225c0687c1b0ab4076c6e3d6ec4948899ea7c79982e840522", "messages": 2, "node": "supervisor", "request_id": "model-0010", "tools_offered": []}
+{"event": "model_result", "finish_reason": "stop", "outcome": "ok", "request_id": "model-0010", "tool_calls": [], "usage": {"input_tokens": null, "output_tokens": null, "source": "replay-script"}}
+{"event": "model_request", "key": "d9113dff9c0c77cf205ec0bda2dc96570a880e4e64fddfeaebefbd610e611f23", "messages": 2, "node": "final_response", "request_id": "model-0011", "tools_offered": []}
+{"event": "model_result", "finish_reason": "stop", "outcome": "ok", "request_id": "model-0011", "tool_calls": [], "usage": {"input_tokens": null, "output_tokens": null, "source": "replay-script"}}
+{"error": null, "event": "run_end", "status": "finished"}

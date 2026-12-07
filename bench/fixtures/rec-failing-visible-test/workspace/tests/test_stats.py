@@ -1,0 +1,5 @@
+import stats
+
+
+def test_mean():
+    assert stats.mean([2, 4, 6]) == 4

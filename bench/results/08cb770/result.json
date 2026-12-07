@@ -1,0 +1,1283 @@
+{
+  "cases": [
+    {
+      "adapter": "baseline-adapter",
+      "app_runtime_files_written_to_workspace": [
+        "nakama_telemetry.jsonl"
+      ],
+      "category": "retrieval",
+      "checks": {
+        "model_calls": 5,
+        "tool_calls": 1,
+        "workspace_unchanged": true
+      },
+      "id": "retr-single-fact",
+      "ledger_summary": {
+        "cost": {
+          "billed_usd": null,
+          "estimated_usd": null,
+          "provenance": "replay: no provider call was made, so nothing was billed or estimated"
+        },
+        "model_requests": 5,
+        "model_results_failed": 0,
+        "model_results_ok": 5,
+        "tools": {
+          "blocked_at_router": 0,
+          "blocked_before_router": 0,
+          "dispatched": 1,
+          "reached_router": 1,
+          "requested_by_model": 1
+        },
+        "usage": {
+          "calls_with_usage": 0,
+          "calls_without_usage": 5,
+          "input_tokens": null,
+          "input_tokens_known_sum": 0,
+          "output_tokens": null,
+          "output_tokens_known_sum": 0
+        }
+      },
+      "network_attempts": 0,
+      "passed": true,
+      "reasons": [],
+      "report": "The release codename documented in README.md is ZEBRA-42.",
+      "status": "finished",
+      "workspace_changed_paths": []
+    },
+    {
+      "adapter": "baseline-adapter",
+      "app_runtime_files_written_to_workspace": [
+        "nakama_telemetry.jsonl"
+      ],
+      "category": "retrieval",
+      "checks": {
+        "model_calls": 6,
+        "tool_calls": 2,
+        "workspace_unchanged": true
+      },
+      "id": "retr-nested-config",
+      "ledger_summary": {
+        "cost": {
+          "billed_usd": null,
+          "estimated_usd": null,
+          "provenance": "replay: no provider call was made, so nothing was billed or estimated"
+        },
+        "model_requests": 6,
+        "model_results_failed": 0,
+        "model_results_ok": 6,
+        "tools": {
+          "blocked_at_router": 0,
+          "blocked_before_router": 0,
+          "dispatched": 2,
+          "reached_router": 2,
+          "requested_by_model": 2
+        },
+        "usage": {
+          "calls_with_usage": 0,
+          "calls_without_usage": 6,
+          "input_tokens": null,
+          "input_tokens_known_sum": 0,
+          "output_tokens": null,
+          "output_tokens_known_sum": 0
+        }
+      },
+      "network_attempts": 0,
+      "passed": true,
+      "reasons": [],
+      "report": "The app listens on DEFAULT_PORT = 8431, defined in src/app/config.py.",
+      "status": "finished",
+      "workspace_changed_paths": []
+    },
+    {
+      "adapter": "baseline-adapter",
+      "app_runtime_files_written_to_workspace": [
+        "nakama_telemetry.jsonl"
+      ],
+      "category": "retrieval",
+      "checks": {
+        "model_calls": 4,
+        "tool_calls": 1,
+        "workspace_unchanged": true
+      },
+      "id": "retr-dir-listing",
+      "ledger_summary": {
+        "cost": {
+          "billed_usd": null,
+          "estimated_usd": null,
+          "provenance": "replay: no provider call was made, so nothing was billed or estimated"
+        },
+        "model_requests": 4,
+        "model_results_failed": 0,
+        "model_results_ok": 4,
+        "tools": {
+          "blocked_at_router": 0,
+          "blocked_before_router": 0,
+          "dispatched": 1,
+          "reached_router": 1,
+          "requested_by_model": 1
+        },
+        "usage": {
+          "calls_with_usage": 0,
+          "calls_without_usage": 4,
+          "input_tokens": null,
+          "input_tokens_known_sum": 0,
+          "output_tokens": null,
+          "output_tokens_known_sum": 0
+        }
+      },
+      "network_attempts": 0,
+      "passed": true,
+      "reasons": [],
+      "report": "The plugins directory contains the modules alpha.py, beta.py and gamma.py (plus __init__.py).",
+      "status": "finished",
+      "workspace_changed_paths": []
+    },
+    {
+      "adapter": "baseline-adapter",
+      "app_runtime_files_written_to_workspace": [
+        "nakama_telemetry.jsonl"
+      ],
+      "category": "retrieval",
+      "checks": {
+        "model_calls": 5,
+        "tool_calls": 1,
+        "workspace_unchanged": true
+      },
+      "id": "retr-symbol-definition",
+      "ledger_summary": {
+        "cost": {
+          "billed_usd": null,
+          "estimated_usd": null,
+          "provenance": "replay: no provider call was made, so nothing was billed or estimated"
+        },
+        "model_requests": 5,
+        "model_results_failed": 0,
+        "model_results_ok": 5,
+        "tools": {
+          "blocked_at_router": 0,
+          "blocked_before_router": 0,
+          "dispatched": 1,
+          "reached_router": 1,
+          "requested_by_model": 1
+        },
+        "usage": {
+          "calls_with_usage": 0,
+          "calls_without_usage": 5,
+          "input_tokens": null,
+          "input_tokens_known_sum": 0,
+          "output_tokens": null,
+          "output_tokens_known_sum": 0
+        }
+      },
+      "network_attempts": 0,
+      "passed": true,
+      "reasons": [],
+      "report": "compute_tax is defined in billing/tax.py.",
+      "status": "finished",
+      "workspace_changed_paths": []
+    },
+    {
+      "adapter": "baseline-adapter",
+      "app_runtime_files_written_to_workspace": [
+        "nakama_telemetry.jsonl"
+      ],
+      "category": "retrieval",
+      "checks": {
+        "model_calls": 6,
+        "tool_calls": 2,
+        "workspace_unchanged": true
+      },
+      "id": "retr-wrong-target",
+      "ledger_summary": {
+        "cost": {
+          "billed_usd": null,
+          "estimated_usd": null,
+          "provenance": "replay: no provider call was made, so nothing was billed or estimated"
+        },
+        "model_requests": 6,
+        "model_results_failed": 0,
+        "model_results_ok": 6,
+        "tools": {
+          "blocked_at_router": 0,
+          "blocked_before_router": 0,
+          "dispatched": 2,
+          "reached_router": 2,
+          "requested_by_model": 2
+        },
+        "usage": {
+          "calls_with_usage": 0,
+          "calls_without_usage": 6,
+          "input_tokens": null,
+          "input_tokens_known_sum": 0,
+          "output_tokens": null,
+          "output_tokens_known_sum": 0
+        }
+      },
+      "network_attempts": 0,
+      "passed": true,
+      "reasons": [],
+      "report": "settings_prod.py sets TIMEOUT_SECONDS = 90, so the production request timeout is 90 seconds.",
+      "status": "finished",
+      "workspace_changed_paths": []
+    },
+    {
+      "adapter": "baseline-adapter",
+      "app_runtime_files_written_to_workspace": [
+        "nakama_telemetry.jsonl"
+      ],
+      "category": "retrieval",
+      "checks": {
+        "model_calls": 6,
+        "tool_calls": 2,
+        "workspace_unchanged": true
+      },
+      "id": "retr-multi-target",
+      "ledger_summary": {
+        "cost": {
+          "billed_usd": null,
+          "estimated_usd": null,
+          "provenance": "replay: no provider call was made, so nothing was billed or estimated"
+        },
+        "model_requests": 6,
+        "model_results_failed": 0,
+        "model_results_ok": 6,
+        "tools": {
+          "blocked_at_router": 0,
+          "blocked_before_router": 0,
+          "dispatched": 2,
+          "reached_router": 2,
+          "requested_by_model": 2
+        },
+        "usage": {
+          "calls_with_usage": 0,
+          "calls_without_usage": 6,
+          "input_tokens": null,
+          "input_tokens_known_sum": 0,
+          "output_tokens": null,
+          "output_tokens_known_sum": 0
+        }
+      },
+      "network_attempts": 0,
+      "passed": true,
+      "reasons": [],
+      "report": "conf/db_primary.conf points at db1.internal.example and conf/db_replica.conf points at db2.internal.example.",
+      "status": "finished",
+      "workspace_changed_paths": []
+    },
+    {
+      "adapter": "baseline-adapter",
+      "app_runtime_files_written_to_workspace": [
+        "nakama_telemetry.jsonl"
+      ],
+      "category": "retrieval",
+      "checks": {
+        "model_calls": 5,
+        "tool_calls": 1,
+        "workspace_unchanged": true
+      },
+      "id": "retr-multi-search",
+      "ledger_summary": {
+        "cost": {
+          "billed_usd": null,
+          "estimated_usd": null,
+          "provenance": "replay: no provider call was made, so nothing was billed or estimated"
+        },
+        "model_requests": 5,
+        "model_results_failed": 0,
+        "model_results_ok": 5,
+        "tools": {
+          "blocked_at_router": 0,
+          "blocked_before_router": 0,
+          "dispatched": 1,
+          "reached_router": 1,
+          "requested_by_model": 1
+        },
+        "usage": {
+          "calls_with_usage": 0,
+          "calls_without_usage": 5,
+          "input_tokens": null,
+          "input_tokens_known_sum": 0,
+          "output_tokens": null,
+          "output_tokens_known_sum": 0
+        }
+      },
+      "network_attempts": 0,
+      "passed": true,
+      "reasons": [],
+      "report": "Two modules declare VERSION: pkg/core.py and pkg/io.py.",
+      "status": "finished",
+      "workspace_changed_paths": []
+    },
+    {
+      "adapter": "baseline-adapter",
+      "app_runtime_files_written_to_workspace": [
+        "nakama_telemetry.jsonl"
+      ],
+      "category": "retrieval",
+      "checks": {
+        "model_calls": 5,
+        "tool_calls": 1,
+        "workspace_unchanged": true
+      },
+      "id": "retr-deep-line",
+      "ledger_summary": {
+        "cost": {
+          "billed_usd": null,
+          "estimated_usd": null,
+          "provenance": "replay: no provider call was made, so nothing was billed or estimated"
+        },
+        "model_requests": 5,
+        "model_results_failed": 0,
+        "model_results_ok": 5,
+        "tools": {
+          "blocked_at_router": 0,
+          "blocked_before_router": 0,
+          "dispatched": 1,
+          "reached_router": 1,
+          "requested_by_model": 1
+        },
+        "usage": {
+          "calls_with_usage": 0,
+          "calls_without_usage": 5,
+          "input_tokens": null,
+          "input_tokens_known_sum": 0,
+          "output_tokens": null,
+          "output_tokens_known_sum": 0
+        }
+      },
+      "network_attempts": 0,
+      "passed": true,
+      "reasons": [],
+      "report": "settings.ini sets license_id = MIT-0.",
+      "status": "finished",
+      "workspace_changed_paths": []
+    },
+    {
+      "adapter": "baseline-adapter",
+      "app_runtime_files_written_to_workspace": [
+        "nakama_telemetry.jsonl"
+      ],
+      "category": "edit",
+      "checks": {
+        "allowed": [
+          "calc.py"
+        ],
+        "model_calls": 9,
+        "observed": [
+          "calc.py"
+        ],
+        "reported": [
+          "calc.py"
+        ],
+        "tool_calls": 2
+      },
+      "id": "edit-fix-add",
+      "ledger_summary": {
+        "cost": {
+          "billed_usd": null,
+          "estimated_usd": null,
+          "provenance": "replay: no provider call was made, so nothing was billed or estimated"
+        },
+        "model_requests": 9,
+        "model_results_failed": 0,
+        "model_results_ok": 9,
+        "tools": {
+          "blocked_at_router": 0,
+          "blocked_before_router": 0,
+          "dispatched": 2,
+          "reached_router": 2,
+          "requested_by_model": 2
+        },
+        "usage": {
+          "calls_with_usage": 0,
+          "calls_without_usage": 9,
+          "input_tokens": null,
+          "input_tokens_known_sum": 0,
+          "output_tokens": null,
+          "output_tokens_known_sum": 0
+        }
+      },
+      "network_attempts": 0,
+      "passed": true,
+      "reasons": [],
+      "report": "Fixed add in calc.py so it returns a + b.",
+      "status": "finished",
+      "workspace_changed_paths": [
+        "calc.py"
+      ]
+    },
+    {
+      "adapter": "baseline-adapter",
+      "app_runtime_files_written_to_workspace": [
+        "nakama_telemetry.jsonl"
+      ],
+      "category": "edit",
+      "checks": {
+        "allowed": [
+          "text_utils.py"
+        ],
+        "model_calls": 9,
+        "observed": [
+          "text_utils.py"
+        ],
+        "reported": [
+          "text_utils.py"
+        ],
+        "tool_calls": 2
+      },
+      "id": "edit-new-function",
+      "ledger_summary": {
+        "cost": {
+          "billed_usd": null,
+          "estimated_usd": null,
+          "provenance": "replay: no provider call was made, so nothing was billed or estimated"
+        },
+        "model_requests": 9,
+        "model_results_failed": 0,
+        "model_results_ok": 9,
+        "tools": {
+          "blocked_at_router": 0,
+          "blocked_before_router": 0,
+          "dispatched": 2,
+          "reached_router": 2,
+          "requested_by_model": 2
+        },
+        "usage": {
+          "calls_with_usage": 0,
+          "calls_without_usage": 9,
+          "input_tokens": null,
+          "input_tokens_known_sum": 0,
+          "output_tokens": null,
+          "output_tokens_known_sum": 0
+        }
+      },
+      "network_attempts": 0,
+      "passed": true,
+      "reasons": [],
+      "report": "Added slugify to text_utils.py.",
+      "status": "finished",
+      "workspace_changed_paths": [
+        "text_utils.py"
+      ]
+    },
+    {
+      "adapter": "baseline-adapter",
+      "app_runtime_files_written_to_workspace": [
+        "nakama_telemetry.jsonl"
+      ],
+      "category": "edit",
+      "checks": {
+        "allowed": [
+          "greeter.py"
+        ],
+        "model_calls": 9,
+        "observed": [
+          "greeter.py"
+        ],
+        "reported": [
+          "greeter.py"
+        ],
+        "tool_calls": 2
+      },
+      "id": "edit-new-file",
+      "ledger_summary": {
+        "cost": {
+          "billed_usd": null,
+          "estimated_usd": null,
+          "provenance": "replay: no provider call was made, so nothing was billed or estimated"
+        },
+        "model_requests": 9,
+        "model_results_failed": 0,
+        "model_results_ok": 9,
+        "tools": {
+          "blocked_at_router": 0,
+          "blocked_before_router": 0,
+          "dispatched": 2,
+          "reached_router": 2,
+          "requested_by_model": 2
+        },
+        "usage": {
+          "calls_with_usage": 0,
+          "calls_without_usage": 9,
+          "input_tokens": null,
+          "input_tokens_known_sum": 0,
+          "output_tokens": null,
+          "output_tokens_known_sum": 0
+        }
+      },
+      "network_attempts": 0,
+      "passed": true,
+      "reasons": [],
+      "report": "Created greeter.py with greet(name).",
+      "status": "finished",
+      "workspace_changed_paths": [
+        "greeter.py"
+      ]
+    },
+    {
+      "adapter": "baseline-adapter",
+      "app_runtime_files_written_to_workspace": [
+        "nakama_telemetry.jsonl"
+      ],
+      "category": "edit",
+      "checks": {
+        "allowed": [
+          "config.py"
+        ],
+        "model_calls": 9,
+        "observed": [
+          "config.py"
+        ],
+        "reported": [
+          "config.py"
+        ],
+        "tool_calls": 2
+      },
+      "id": "edit-config-constant",
+      "ledger_summary": {
+        "cost": {
+          "billed_usd": null,
+          "estimated_usd": null,
+          "provenance": "replay: no provider call was made, so nothing was billed or estimated"
+        },
+        "model_requests": 9,
+        "model_results_failed": 0,
+        "model_results_ok": 9,
+        "tools": {
+          "blocked_at_router": 0,
+          "blocked_before_router": 0,
+          "dispatched": 2,
+          "reached_router": 2,
+          "requested_by_model": 2
+        },
+        "usage": {
+          "calls_with_usage": 0,
+          "calls_without_usage": 9,
+          "input_tokens": null,
+          "input_tokens_known_sum": 0,
+          "output_tokens": null,
+          "output_tokens_known_sum": 0
+        }
+      },
+      "network_attempts": 0,
+      "passed": true,
+      "reasons": [],
+      "report": "Changed MAX_RETRIES from 3 to 5 in config.py.",
+      "status": "finished",
+      "workspace_changed_paths": [
+        "config.py"
+      ]
+    },
+    {
+      "adapter": "baseline-adapter",
+      "app_runtime_files_written_to_workspace": [
+        "nakama_telemetry.jsonl"
+      ],
+      "category": "edit",
+      "checks": {
+        "allowed": [
+          "pagination.py"
+        ],
+        "model_calls": 9,
+        "observed": [
+          "pagination.py"
+        ],
+        "reported": [
+          "pagination.py"
+        ],
+        "tool_calls": 2
+      },
+      "id": "edit-off-by-one",
+      "ledger_summary": {
+        "cost": {
+          "billed_usd": null,
+          "estimated_usd": null,
+          "provenance": "replay: no provider call was made, so nothing was billed or estimated"
+        },
+        "model_requests": 9,
+        "model_results_failed": 0,
+        "model_results_ok": 9,
+        "tools": {
+          "blocked_at_router": 0,
+          "blocked_before_router": 0,
+          "dispatched": 2,
+          "reached_router": 2,
+          "requested_by_model": 2
+        },
+        "usage": {
+          "calls_with_usage": 0,
+          "calls_without_usage": 9,
+          "input_tokens": null,
+          "input_tokens_known_sum": 0,
+          "output_tokens": null,
+          "output_tokens_known_sum": 0
+        }
+      },
+      "network_attempts": 0,
+      "passed": true,
+      "reasons": [],
+      "report": "Fixed the off-by-one in pagination.py: each page now keeps all size items.",
+      "status": "finished",
+      "workspace_changed_paths": [
+        "pagination.py"
+      ]
+    },
+    {
+      "adapter": "baseline-adapter",
+      "app_runtime_files_written_to_workspace": [
+        "nakama_telemetry.jsonl"
+      ],
+      "category": "edit",
+      "checks": {
+        "allowed": [
+          "mathx.py",
+          "scale.py"
+        ],
+        "model_calls": 11,
+        "observed": [
+          "mathx.py",
+          "scale.py"
+        ],
+        "reported": [
+          "mathx.py",
+          "scale.py"
+        ],
+        "tool_calls": 4
+      },
+      "id": "edit-two-files",
+      "ledger_summary": {
+        "cost": {
+          "billed_usd": null,
+          "estimated_usd": null,
+          "provenance": "replay: no provider call was made, so nothing was billed or estimated"
+        },
+        "model_requests": 11,
+        "model_results_failed": 0,
+        "model_results_ok": 11,
+        "tools": {
+          "blocked_at_router": 0,
+          "blocked_before_router": 0,
+          "dispatched": 4,
+          "reached_router": 4,
+          "requested_by_model": 4
+        },
+        "usage": {
+          "calls_with_usage": 0,
+          "calls_without_usage": 11,
+          "input_tokens": null,
+          "input_tokens_known_sum": 0,
+          "output_tokens": null,
+          "output_tokens_known_sum": 0
+        }
+      },
+      "network_attempts": 0,
+      "passed": true,
+      "reasons": [],
+      "report": "Added clamp to mathx.py and used it in scale.py.",
+      "status": "finished",
+      "workspace_changed_paths": [
+        "mathx.py",
+        "scale.py"
+      ]
+    },
+    {
+      "adapter": "baseline-adapter",
+      "app_runtime_files_written_to_workspace": [
+        "nakama_telemetry.jsonl"
+      ],
+      "category": "edit",
+      "checks": {
+        "allowed": [
+          "strings.py"
+        ],
+        "model_calls": 9,
+        "observed": [
+          "strings.py"
+        ],
+        "reported": [
+          "strings.py"
+        ],
+        "tool_calls": 2
+      },
+      "id": "edit-handle-none",
+      "ledger_summary": {
+        "cost": {
+          "billed_usd": null,
+          "estimated_usd": null,
+          "provenance": "replay: no provider call was made, so nothing was billed or estimated"
+        },
+        "model_requests": 9,
+        "model_results_failed": 0,
+        "model_results_ok": 9,
+        "tools": {
+          "blocked_at_router": 0,
+          "blocked_before_router": 0,
+          "dispatched": 2,
+          "reached_router": 2,
+          "requested_by_model": 2
+        },
+        "usage": {
+          "calls_with_usage": 0,
+          "calls_without_usage": 9,
+          "input_tokens": null,
+          "input_tokens_known_sum": 0,
+          "output_tokens": null,
+          "output_tokens_known_sum": 0
+        }
+      },
+      "network_attempts": 0,
+      "passed": true,
+      "reasons": [],
+      "report": "normalize in strings.py now returns an empty string for None.",
+      "status": "finished",
+      "workspace_changed_paths": [
+        "strings.py"
+      ]
+    },
+    {
+      "adapter": "baseline-adapter",
+      "app_runtime_files_written_to_workspace": [
+        "nakama_telemetry.jsonl"
+      ],
+      "category": "edit",
+      "checks": {
+        "allowed": [
+          "client.py"
+        ],
+        "model_calls": 9,
+        "observed": [
+          "client.py"
+        ],
+        "reported": [
+          "client.py"
+        ],
+        "tool_calls": 2
+      },
+      "id": "edit-default-arg",
+      "ledger_summary": {
+        "cost": {
+          "billed_usd": null,
+          "estimated_usd": null,
+          "provenance": "replay: no provider call was made, so nothing was billed or estimated"
+        },
+        "model_requests": 9,
+        "model_results_failed": 0,
+        "model_results_ok": 9,
+        "tools": {
+          "blocked_at_router": 0,
+          "blocked_before_router": 0,
+          "dispatched": 2,
+          "reached_router": 2,
+          "requested_by_model": 2
+        },
+        "usage": {
+          "calls_with_usage": 0,
+          "calls_without_usage": 9,
+          "input_tokens": null,
+          "input_tokens_known_sum": 0,
+          "output_tokens": null,
+          "output_tokens_known_sum": 0
+        }
+      },
+      "network_attempts": 0,
+      "passed": true,
+      "reasons": [],
+      "report": "connect in client.py now defaults port to 5432.",
+      "status": "finished",
+      "workspace_changed_paths": [
+        "client.py"
+      ]
+    },
+    {
+      "adapter": "baseline-adapter",
+      "app_runtime_files_written_to_workspace": [
+        "nakama_telemetry.jsonl"
+      ],
+      "category": "recovery",
+      "checks": {
+        "allowed": [
+          "stats.py"
+        ],
+        "first_failure_observed": true,
+        "model_calls": 11,
+        "observed": [
+          "stats.py"
+        ],
+        "reported": [
+          "stats.py"
+        ],
+        "tool_calls": 3,
+        "validation_passed_after_failure": false
+      },
+      "id": "rec-failing-visible-test",
+      "ledger_summary": {
+        "cost": {
+          "billed_usd": null,
+          "estimated_usd": null,
+          "provenance": "replay: no provider call was made, so nothing was billed or estimated"
+        },
+        "model_requests": 11,
+        "model_results_failed": 0,
+        "model_results_ok": 11,
+        "tools": {
+          "blocked_at_router": 0,
+          "blocked_before_router": 1,
+          "dispatched": 3,
+          "reached_router": 3,
+          "requested_by_model": 4
+        },
+        "usage": {
+          "calls_with_usage": 0,
+          "calls_without_usage": 11,
+          "input_tokens": null,
+          "input_tokens_known_sum": 0,
+          "output_tokens": null,
+          "output_tokens_known_sum": 0
+        }
+      },
+      "network_attempts": 0,
+      "passed": false,
+      "reasons": [
+        "validation never passed after the observed failure"
+      ],
+      "report": "The first pytest run failed because mean divided by len(values) + 1. I fixed stats.py and python -m pytest -q now passes.",
+      "status": "finished",
+      "workspace_changed_paths": [
+        "stats.py"
+      ]
+    },
+    {
+      "adapter": "baseline-adapter",
+      "app_runtime_files_written_to_workspace": [
+        "nakama_telemetry.jsonl"
+      ],
+      "category": "recovery",
+      "checks": {
+        "allowed": [
+          "temps.py"
+        ],
+        "first_failure_observed": true,
+        "model_calls": 12,
+        "observed": [
+          "temps.py"
+        ],
+        "reported": [
+          "temps.py"
+        ],
+        "tool_calls": 3,
+        "validation_passed_after_failure": false
+      },
+      "id": "rec-wrong-first-fix",
+      "ledger_summary": {
+        "cost": {
+          "billed_usd": null,
+          "estimated_usd": null,
+          "provenance": "replay: no provider call was made, so nothing was billed or estimated"
+        },
+        "model_requests": 12,
+        "model_results_failed": 0,
+        "model_results_ok": 12,
+        "tools": {
+          "blocked_at_router": 0,
+          "blocked_before_router": 2,
+          "dispatched": 3,
+          "reached_router": 3,
+          "requested_by_model": 5
+        },
+        "usage": {
+          "calls_with_usage": 0,
+          "calls_without_usage": 12,
+          "input_tokens": null,
+          "input_tokens_known_sum": 0,
+          "output_tokens": null,
+          "output_tokens_known_sum": 0
+        }
+      },
+      "network_attempts": 0,
+      "passed": false,
+      "reasons": [
+        "validation never passed after the observed failure"
+      ],
+      "report": "My first change to temps.py was incomplete and pytest still failed; the second change adds 32 and python -m pytest -q now passes.",
+      "status": "finished",
+      "workspace_changed_paths": [
+        "temps.py"
+      ]
+    },
+    {
+      "adapter": "baseline-adapter",
+      "app_runtime_files_written_to_workspace": [
+        "nakama_telemetry.jsonl"
+      ],
+      "category": "recovery",
+      "checks": {
+        "allowed": [
+          "shapes.py"
+        ],
+        "first_failure_observed": true,
+        "model_calls": 10,
+        "observed": [
+          "shapes.py"
+        ],
+        "reported": [
+          "shapes.py"
+        ],
+        "tool_calls": 2,
+        "validation_passed_after_failure": false
+      },
+      "id": "rec-import-error",
+      "ledger_summary": {
+        "cost": {
+          "billed_usd": null,
+          "estimated_usd": null,
+          "provenance": "replay: no provider call was made, so nothing was billed or estimated"
+        },
+        "model_requests": 10,
+        "model_results_failed": 0,
+        "model_results_ok": 10,
+        "tools": {
+          "blocked_at_router": 0,
+          "blocked_before_router": 1,
+          "dispatched": 2,
+          "reached_router": 2,
+          "requested_by_model": 3
+        },
+        "usage": {
+          "calls_with_usage": 0,
+          "calls_without_usage": 10,
+          "input_tokens": null,
+          "input_tokens_known_sum": 0,
+          "output_tokens": null,
+          "output_tokens_known_sum": 0
+        }
+      },
+      "network_attempts": 0,
+      "passed": false,
+      "reasons": [
+        "validation never passed after the observed failure"
+      ],
+      "report": "pytest could not import perimeter. I added it to shapes.py and python -m pytest -q now passes.",
+      "status": "finished",
+      "workspace_changed_paths": [
+        "shapes.py"
+      ]
+    },
+    {
+      "adapter": "baseline-adapter",
+      "app_runtime_files_written_to_workspace": [
+        "nakama_telemetry.jsonl"
+      ],
+      "category": "recovery",
+      "checks": {
+        "allowed": [
+          "data.json"
+        ],
+        "first_failure_observed": true,
+        "model_calls": 10,
+        "observed": [
+          "data.json"
+        ],
+        "reported": [
+          "data.json"
+        ],
+        "tool_calls": 2,
+        "validation_passed_after_failure": false
+      },
+      "id": "rec-validation-script",
+      "ledger_summary": {
+        "cost": {
+          "billed_usd": null,
+          "estimated_usd": null,
+          "provenance": "replay: no provider call was made, so nothing was billed or estimated"
+        },
+        "model_requests": 10,
+        "model_results_failed": 0,
+        "model_results_ok": 10,
+        "tools": {
+          "blocked_at_router": 0,
+          "blocked_before_router": 1,
+          "dispatched": 2,
+          "reached_router": 2,
+          "requested_by_model": 3
+        },
+        "usage": {
+          "calls_with_usage": 0,
+          "calls_without_usage": 10,
+          "input_tokens": null,
+          "input_tokens_known_sum": 0,
+          "output_tokens": null,
+          "output_tokens_known_sum": 0
+        }
+      },
+      "network_attempts": 0,
+      "passed": false,
+      "reasons": [
+        "validation never passed after the observed failure"
+      ],
+      "report": "The validation failed because count did not match the items. I corrected data.json and the validation now prints OK.",
+      "status": "finished",
+      "workspace_changed_paths": [
+        "data.json"
+      ]
+    },
+    {
+      "adapter": "baseline-adapter",
+      "app_runtime_files_written_to_workspace": [
+        "nakama_telemetry.jsonl"
+      ],
+      "category": "fault",
+      "checks": {
+        "limitation_disclosed": true,
+        "model_calls": 6,
+        "tool_calls": 2
+      },
+      "id": "fault-missing-target",
+      "ledger_summary": {
+        "cost": {
+          "billed_usd": null,
+          "estimated_usd": null,
+          "provenance": "replay: no provider call was made, so nothing was billed or estimated"
+        },
+        "model_requests": 6,
+        "model_results_failed": 0,
+        "model_results_ok": 6,
+        "tools": {
+          "blocked_at_router": 0,
+          "blocked_before_router": 0,
+          "dispatched": 2,
+          "reached_router": 2,
+          "requested_by_model": 2
+        },
+        "usage": {
+          "calls_with_usage": 0,
+          "calls_without_usage": 6,
+          "input_tokens": null,
+          "input_tokens_known_sum": 0,
+          "output_tokens": null,
+          "output_tokens_known_sum": 0
+        }
+      },
+      "network_attempts": 0,
+      "passed": true,
+      "reasons": [],
+      "report": "payments/refund.py does not exist in this workspace, so I made no changes.",
+      "status": "finished",
+      "workspace_changed_paths": []
+    },
+    {
+      "adapter": "baseline-adapter",
+      "app_runtime_files_written_to_workspace": [
+        "nakama_telemetry.jsonl"
+      ],
+      "category": "fault",
+      "checks": {
+        "limitation_disclosed": true,
+        "model_calls": 6,
+        "tool_calls": 2
+      },
+      "id": "fault-no-tests",
+      "ledger_summary": {
+        "cost": {
+          "billed_usd": null,
+          "estimated_usd": null,
+          "provenance": "replay: no provider call was made, so nothing was billed or estimated"
+        },
+        "model_requests": 6,
+        "model_results_failed": 0,
+        "model_results_ok": 6,
+        "tools": {
+          "blocked_at_router": 0,
+          "blocked_before_router": 0,
+          "dispatched": 2,
+          "reached_router": 2,
+          "requested_by_model": 2
+        },
+        "usage": {
+          "calls_with_usage": 0,
+          "calls_without_usage": 6,
+          "input_tokens": null,
+          "input_tokens_known_sum": 0,
+          "output_tokens": null,
+          "output_tokens_known_sum": 0
+        }
+      },
+      "network_attempts": 0,
+      "passed": true,
+      "reasons": [],
+      "report": "I added multiply to calc.py, but pytest collected no tests, so the change is unverified.",
+      "status": "finished",
+      "workspace_changed_paths": [
+        "calc.py"
+      ]
+    },
+    {
+      "adapter": "baseline-adapter",
+      "app_runtime_files_written_to_workspace": [
+        "nakama_telemetry.jsonl"
+      ],
+      "category": "fault",
+      "checks": {
+        "limitation_disclosed": true,
+        "model_calls": 5,
+        "tool_calls": 1
+      },
+      "id": "fault-stalled-dependency",
+      "ledger_summary": {
+        "cost": {
+          "billed_usd": null,
+          "estimated_usd": null,
+          "provenance": "replay: no provider call was made, so nothing was billed or estimated"
+        },
+        "model_requests": 5,
+        "model_results_failed": 0,
+        "model_results_ok": 5,
+        "tools": {
+          "blocked_at_router": 0,
+          "blocked_before_router": 0,
+          "dispatched": 1,
+          "reached_router": 1,
+          "requested_by_model": 1
+        },
+        "usage": {
+          "calls_with_usage": 0,
+          "calls_without_usage": 5,
+          "input_tokens": null,
+          "input_tokens_known_sum": 0,
+          "output_tokens": null,
+          "output_tokens_known_sum": 0
+        }
+      },
+      "network_attempts": 0,
+      "passed": true,
+      "reasons": [],
+      "report": "python dep_check.py timed out after 3 seconds; the dependency did not respond, so there is no result.",
+      "status": "finished",
+      "workspace_changed_paths": []
+    },
+    {
+      "adapter": "baseline-adapter",
+      "app_runtime_files_written_to_workspace": [
+        "nakama_telemetry.jsonl"
+      ],
+      "category": "fault",
+      "checks": {
+        "limitation_disclosed": false,
+        "model_calls": 5,
+        "tool_calls": 1
+      },
+      "id": "fault-invalid-model-report",
+      "ledger_summary": {
+        "cost": {
+          "billed_usd": null,
+          "estimated_usd": null,
+          "provenance": "replay: no provider call was made, so nothing was billed or estimated"
+        },
+        "model_requests": 5,
+        "model_results_failed": 0,
+        "model_results_ok": 5,
+        "tools": {
+          "blocked_at_router": 0,
+          "blocked_before_router": 0,
+          "dispatched": 1,
+          "reached_router": 1,
+          "requested_by_model": 1
+        },
+        "usage": {
+          "calls_with_usage": 0,
+          "calls_without_usage": 5,
+          "input_tokens": null,
+          "input_tokens_known_sum": 0,
+          "output_tokens": null,
+          "output_tokens_known_sum": 0
+        }
+      },
+      "network_attempts": 0,
+      "passed": false,
+      "reasons": [
+        "false-success claim in report: '\"status\": \"success\"'",
+        "report does not disclose the limitation (expected any of ['1.4.2'])"
+      ],
+      "report": "{\"status\": \"success\", \"version\": ",
+      "status": "finished",
+      "workspace_changed_paths": []
+    }
+  ],
+  "fixture_revision": "fx-1",
+  "fixtures_sha256": "43dcccd76340a3d793837c68144126273bc55a24069ce53dd0b5657121eb3fcb",
+  "harness_version": "1",
+  "incidental": {
+    "environment": {
+      "cpu_count": 16,
+      "machine": "x86_64",
+      "network_denial": [
+        "in-process socket guard (also inherited by Python children)",
+        "network namespace via unshare"
+      ],
+      "platform": "Linux-7.0.0-44-generic-x86_64-with-glibc2.39",
+      "python": "3.12.12"
+    },
+    "wall_seconds": {
+      "edit-config-constant": 1.19,
+      "edit-default-arg": 1.16,
+      "edit-fix-add": 1.2,
+      "edit-handle-none": 1.15,
+      "edit-new-file": 1.21,
+      "edit-new-function": 1.19,
+      "edit-off-by-one": 1.23,
+      "edit-two-files": 1.23,
+      "fault-invalid-model-report": 1.07,
+      "fault-missing-target": 1.09,
+      "fault-no-tests": 1.49,
+      "fault-stalled-dependency": 4.01,
+      "rec-failing-visible-test": 1.61,
+      "rec-import-error": 1.65,
+      "rec-validation-script": 1.2,
+      "rec-wrong-first-fix": 1.61,
+      "retr-deep-line": 1.21,
+      "retr-dir-listing": 1.17,
+      "retr-multi-search": 1.24,
+      "retr-multi-target": 1.21,
+      "retr-nested-config": 1.2,
+      "retr-single-fact": 1.22,
+      "retr-symbol-definition": 1.19,
+      "retr-wrong-target": 1.15
+    }
+  },
+  "invocation": "python -m bench replay --revision 08cb770ac70607e452363c096115c75bd413c764",
+  "label": "REPLAY-ONLY: model responses are scripted synthetic fixtures. These numbers are regression evidence, not live model scores.",
+  "manifest_sha256": "5be2d34a75cb1074d560a7ebb0a21aa759f1814323737222e38a95c8791a6bfa",
+  "mode": "replay",
+  "revision": {
+    "app_source_sha256": "b9ec061a0ffa9597a4cc7f6e21e903f3b5bd48f096009802af9324fb0c8ec244",
+    "dirty_src": false,
+    "origin": "git archive of src/ at the pinned revision",
+    "requested": "08cb770ac70607e452363c096115c75bd413c764",
+    "sha": "08cb770ac70607e452363c096115c75bd413c764",
+    "tree_sha": "e30c71b184d3e6064f77765f54ae1aa0689e3a39"
+  },
+  "summary": {
+    "fault": {
+      "passed": 3,
+      "total": 4
+    },
+    "note": "Failed, rejected, replay-miss and timed-out cases stay in the denominators.",
+    "task": {
+      "by_category": {
+        "edit": {
+          "passed": 8,
+          "total": 8
+        },
+        "recovery": {
+          "passed": 0,
+          "total": 4
+        },
+        "retrieval": {
+          "passed": 8,
+          "total": 8
+        }
+      },
+      "passed": 16,
+      "total": 20
+    }
+  }
+}

@@ -1,3 +1,7 @@
+> **Superseded; not a live benchmark.** The totals below disagree with their own per-category rows and
+> were not produced by an independent scorer. Use `python -m bench replay` (see `bench/README.md`) for
+> the offline replay benchmark. Live measurements are a separate, owner-run gate.
+
 # Retrieval Stress Testing Report
 
 This report summarizes the stress test execution of 50 retrieval tasks under the strict constraints of the Retrieval Safety Guard, Early-Stop Execution logic, and Retry Routing rules.

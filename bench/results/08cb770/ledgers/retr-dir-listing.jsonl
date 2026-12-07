@@ -1,0 +1,12 @@
+{"adapter_requested": "auto", "case_id": "retr-dir-listing", "event": "run_start"}
+{"event": "model_request", "key": "5091a1a17b778746cac5683b51d300e6235d8c0bf9b0d0ebce56e17a9e0b4d9c", "messages": 2, "node": "supervisor", "request_id": "model-0001", "tools_offered": []}
+{"event": "model_result", "finish_reason": "stop", "outcome": "ok", "request_id": "model-0001", "tool_calls": [], "usage": {"input_tokens": null, "output_tokens": null, "source": "replay-script"}}
+{"event": "model_request", "key": "07b896f906278ea6a89541b1426384567a4f87edbb75d9423d004395150acc2b", "messages": 3, "node": "coder", "request_id": "model-0002", "tools_offered": ["read_file", "write_file", "list_files", "search_files", "search_vector_store", "run_command"]}
+{"event": "model_result", "finish_reason": "tool_calls", "outcome": "ok", "request_id": "model-0002", "tool_calls": [{"arguments": {"path": "plugins"}, "name": "list_files"}], "usage": {"input_tokens": null, "output_tokens": null, "source": "replay-script"}}
+{"args": {"path": "plugins"}, "event": "tool_request", "request_id": "tool-0003", "tool": "list_files"}
+{"blocked": false, "dispatched": true, "error": null, "event": "tool_result", "output": "Contents of '<ws>/plugins':\n  [file] plugins/__init__.py\n  [file] plugins/alpha.py\n  [file] plugins/beta.py\n  [file] plugins/gamma.py", "request_id": "tool-0003", "success": true, "tool": "list_files"}
+{"event": "model_request", "key": "ea53d021df45618c488b82fd9e04b3c8ed98aee59f86a0d0b4025a4ebf10edb2", "messages": 2, "node": "supervisor", "request_id": "model-0004", "tools_offered": []}
+{"event": "model_result", "finish_reason": "stop", "outcome": "ok", "request_id": "model-0004", "tool_calls": [], "usage": {"input_tokens": null, "output_tokens": null, "source": "replay-script"}}
+{"event": "model_request", "key": "bf3e7464fd7207530c82c171fc51d682d0f3da56377a906adbf2120890ff9914", "messages": 2, "node": "final_response", "request_id": "model-0005", "tools_offered": []}
+{"event": "model_result", "finish_reason": "stop", "outcome": "ok", "request_id": "model-0005", "tool_calls": [], "usage": {"input_tokens": null, "output_tokens": null, "source": "replay-script"}}
+{"error": null, "event": "run_end", "status": "finished"}

@@ -243,10 +243,11 @@ class AgentMode(BaseMode):
 
         from loguru import logger
 
-        from nakama_kun.ai.services.planner_service import PlannerService
         from nakama_kun.memory import get_memory_repository
-        from nakama_kun.orchestration.nodes import RESEARCH_THRESHOLD
-        from nakama_kun.orchestration.workflow import build_agent_graph
+        from nakama_kun.orchestration.runner import (
+            build_initial_state,
+            compile_agent_graph,
+        )
         from nakama_kun.rag import get_retriever
         from nakama_kun.utils.telemetry import (
             TelemetryCollector,
@@ -343,13 +344,9 @@ class AgentMode(BaseMode):
         sink_id = logger.add(local_log_handler, level="INFO")
 
         # ── LangGraph setup ────────────────────────────────────────────
-        planner_service = PlannerService(self._chat_service)
-        graph = build_agent_graph(
-            chat_service=self._chat_service,
-            planner_service=planner_service,
-            tool_registry=self._registry,
-            tool_router=self._router,
-        ).compile()
+        graph = compile_agent_graph(
+            self._chat_service, self._registry, self._router
+        )
 
         initial_messages = list(history)
         retriever = get_retriever(self._workspace_root)
@@ -358,43 +355,7 @@ class AgentMode(BaseMode):
             if rag_context:
                 initial_messages.append(Message(role="system", content=rag_context))
 
-        initial_state: dict[str, Any] = {
-            "goal": user_task,
-            "plan": None,
-            "required_artifacts": [],
-            "created_artifacts": [],
-            "missing_artifacts": [],
-            "research_budget_remaining": RESEARCH_THRESHOLD,
-            "delivery_mode": False,
-            "retry_memory": {
-                "completed_actions": [],
-                "failed_actions": [],
-                "failed_validations": [],
-                "reviewer_feedback": [],
-                "failed_attempt_signatures": [],
-            },
-            "messages": initial_messages,
-            "tool_results": [],
-            "reviewer_feedback": None,
-            "retry_count": 0,
-            "final_response": None,
-            "status": "planning",
-            "goal_satisfied": False,
-            "active_agent": "",
-            "agent_outputs": {},
-            "agent_metrics": {},
-            "retrieval_package": None,
-            "test_report": None,
-            "security_report": None,
-            "agent_messages": [],
-            "delegations": [],
-            "supervisor_telemetry": {
-                "agent_utilization": {},
-                "task_latency": [],
-                "delegation_history": [],
-                "failure_rates": {},
-            },
-        }
+        initial_state = build_initial_state(user_task, initial_messages)
 
         history.append(Message(role="user", content=user_task))
 

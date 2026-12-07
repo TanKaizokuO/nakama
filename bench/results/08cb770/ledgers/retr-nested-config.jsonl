@@ -1,0 +1,18 @@
+{"adapter_requested": "auto", "case_id": "retr-nested-config", "event": "run_start"}
+{"event": "model_request", "key": "5091a1a17b778746cac5683b51d300e6235d8c0bf9b0d0ebce56e17a9e0b4d9c", "messages": 2, "node": "supervisor", "request_id": "model-0001", "tools_offered": []}
+{"event": "model_result", "finish_reason": "stop", "outcome": "ok", "request_id": "model-0001", "tool_calls": [], "usage": {"input_tokens": null, "output_tokens": null, "source": "replay-script"}}
+{"event": "model_request", "key": "07b896f906278ea6a89541b1426384567a4f87edbb75d9423d004395150acc2b", "messages": 3, "node": "coder", "request_id": "model-0002", "tools_offered": ["read_file", "write_file", "list_files", "search_files", "search_vector_store", "run_command"]}
+{"event": "model_result", "finish_reason": "tool_calls", "outcome": "ok", "request_id": "model-0002", "tool_calls": [{"arguments": {"query": "PORT"}, "name": "search_files"}], "usage": {"input_tokens": null, "output_tokens": null, "source": "replay-script"}}
+{"args": {"query": "PORT"}, "event": "tool_request", "request_id": "tool-0003", "tool": "search_files"}
+{"blocked": false, "dispatched": true, "error": null, "event": "tool_result", "output": "Found 2 match(es) for 'PORT':\nsrc/app/config.py:1: DEFAULT_PORT = 8431\nsrc/app/legacy.py:2: LEGACY_PORT = 8080", "request_id": "tool-0003", "success": true, "tool": "search_files"}
+{"event": "model_request", "key": "9a55d969ddb3a6ca08ca20f3cca653f5cfdb99f1794f535a0cd7967395f33251", "messages": 5, "node": "coder", "request_id": "model-0004", "tools_offered": ["read_file", "write_file", "list_files", "search_files", "search_vector_store", "run_command"]}
+{"event": "model_result", "finish_reason": "tool_calls", "outcome": "ok", "request_id": "model-0004", "tool_calls": [{"arguments": {"path": "src/app/config.py"}, "name": "read_file"}], "usage": {"input_tokens": null, "output_tokens": null, "source": "replay-script"}}
+{"args": {"path": "src/app/config.py"}, "event": "tool_request", "request_id": "tool-0005", "tool": "read_file"}
+{"blocked": false, "dispatched": true, "error": null, "event": "tool_result", "output": "DEFAULT_PORT = 8431\nDEFAULT_HOST = \"0.0.0.0\"\n", "request_id": "tool-0005", "success": true, "tool": "read_file"}
+{"event": "model_request", "key": "028483987a11d25aee2ad50a7f064aa4c223ee4128e5fb1a48cf6bbbdf60252e", "messages": 7, "node": "coder", "request_id": "model-0006", "tools_offered": ["read_file", "write_file", "list_files", "search_files", "search_vector_store", "run_command"]}
+{"event": "model_result", "finish_reason": "stop", "outcome": "ok", "request_id": "model-0006", "tool_calls": [], "usage": {"input_tokens": null, "output_tokens": null, "source": "replay-script"}}
+{"event": "model_request", "key": "ea53d021df45618c488b82fd9e04b3c8ed98aee59f86a0d0b4025a4ebf10edb2", "messages": 2, "node": "supervisor", "request_id": "model-0007", "tools_offered": []}
+{"event": "model_result", "finish_reason": "stop", "outcome": "ok", "request_id": "model-0007", "tool_calls": [], "usage": {"input_tokens": null, "output_tokens": null, "source": "replay-script"}}
+{"event": "model_request", "key": "f32dfa997f2d2fe99aa5d634b831e265f21b40fefaa3569397db308f1a16a8ae", "messages": 2, "node": "final_response", "request_id": "model-0008", "tools_offered": []}
+{"event": "model_result", "finish_reason": "stop", "outcome": "ok", "request_id": "model-0008", "tool_calls": [], "usage": {"input_tokens": null, "output_tokens": null, "source": "replay-script"}}
+{"error": null, "event": "run_end", "status": "finished"}

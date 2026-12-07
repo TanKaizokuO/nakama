@@ -36,7 +36,11 @@ class RetryMemory(TypedDict):
     failed_validations: list[str]
     reviewer_feedback: list[str]
     failed_attempt_signatures: list[str]
+    failed_attempts: NotRequired[list[FailedAttempt]]          # typed, see section 3
+    validation_failures: NotRequired[list[ValidationFailure]]  # typed failed validation commands
 ```
+
+`FailedAttempt` and `ValidationFailure` live in [retry_inputs.py](../src/nakama_kun/orchestration/retry_inputs.py).
 
 ### Context preservation and formatting
 When a transition to `planner` or `coder` is triggered on rejection:
@@ -47,9 +51,10 @@ When a transition to `planner` or `coder` is triggered on rejection:
    - Expected required files that are missing.
    - Referenced files that do not exist.
    - Commands or unit tests that exited with non-zero codes, appending stdout/stderr snippet warnings (truncated to `200` characters).
-3. The node generates a **Failed Attempt Signature** (e.g. `write_file:{"path": "result.py", "content": "x = 42"}`) for each failed tool execution.
+3. It copies each failure's typed `FailedAttempt` (tool, normalized arguments, error, relevant-input fingerprints) and each failed validation command as a typed `ValidationFailure` (command, exit code, test counts, output snippet).
+4. The node generates a **Failed Attempt Signature** (e.g. `write_file:{"path": "result.py", "content": "x = 42"}`) for each failed tool execution.
 
-This structured context is injected directly into the prompt on retry:
+The active `PlannerAgent` renders its refinement prompt from this typed `retry_memory` (`render_retry_context` in `agents/planner.py`). It no longer re-parses the raw `tool_results` history. The free-text lists are used only when no typed entries exist. A sketch of the prompt:
 
 ```markdown
 We previously attempted this, but the task was not fully successful and requires a revised plan.
@@ -71,11 +76,28 @@ Test suite failed: NameError: name 'utils' is not defined.
 
 ---
 
-## 3. Duplicate Prevention: Action Signatures
+## 3. Duplicate Prevention: Signatures Plus Relevant Inputs
 
-To prevent the agent from looping on identical failing operations:
-- The `CoderAgent` constructs an **Action Signature** for every proposed tool execution.
-- If the signature exists in `failed_attempt_signatures` (passed via `RetryMemory`), the execution is blocked *before* dispatching.
-- The agent receives a deterministic failure observation:
-  `WARNING: This action already failed. Choose a different strategy.`
-- This forces the LLM to choose a different approach, refactor content, or adjust imports.
+A failed call is keyed on its normalized **Action Signature** (tool name plus canonical JSON arguments) *and* a content fingerprint of the workspace files it depends on. An identical call is blocked only while those files are unchanged. A real fix therefore re-enables the original validation command, and an unchanged repeat stays blocked.
+
+How it works (`RetryGuard` in `orchestration/retry_inputs.py`, used by `CoderAgent` and the legacy executor node):
+
+1. When a dispatched call fails, `record_failure` infers its **relevant inputs**:
+   - paths in the arguments (`path`-like keys, tokens of `cmd`; a directory argument contributes its `.py` files);
+   - workspace files named in the failure output (for example `tests/test_stats.py:5` in pytest output);
+   - their bounded dependencies: workspace-local imports of Python files, and string literals that name an existing workspace file (`open('data.json')`).
+   The closure stops at 64 files. Files outside the workspace and under `.git`, `.venv`, `__pycache__` and similar are ignored.
+2. Each relevant file is hashed with `fingerprint_file` from the evidence module (the same SHA-256 the router uses for write snapshots). An absent file is recorded as `<absent>`, so creating it counts as a change.
+3. The typed `FailedAttempt` is stored on the tool result (`failed_attempt`) and carried into `RetryMemory.failed_attempts`.
+4. Before dispatching, the guard blocks the call if *any* earlier failure with the same signature sees the same fingerprints now. Reverting a file to content that already failed blocks the command again.
+
+**Unknown dependency sets.** If nothing is inferred (an opaque command such as `make check` with no file names in its output), the dependency set is unknown. Then every file the agent wrote, taken from the router's `write_snapshot` evidence, counts as relevant: any agent edit re-enables the call, but an untouched workspace keeps it blocked.
+
+**Known dependency sets.** Only the inferred files count. An unrelated edit (for example to `README.md`) does not re-enable a failed `pytest` run whose failing test and imports are unchanged.
+
+**Limitations.** Inference is heuristic. A dependency reached only through dynamic imports, configuration files that are not named in the source, or non-Python test runners can be missed. In that case a real fix to the missed file leaves the command blocked, and the agent must change a known input or use a different command. Signatures carried in `failed_attempt_signatures` without a typed record (older state) stay blocked.
+
+A blocked call never reaches the tool router. The agent receives a deterministic failure observation:
+`Identical tool call already failed. WARNING: This action already failed. Choose a different strategy.`
+
+The compiled-graph test `test_compiled_graph_reruns_same_validation_after_fix` (`tests/test_verification.py`) runs a fixture that fails `python -m pytest -q`, edits `stats.py`, and dispatches the identical command again, which passes.

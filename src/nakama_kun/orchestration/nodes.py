@@ -22,6 +22,7 @@ from nakama_kun.orchestration.goal_satisfaction import (
     check_goal_satisfaction,
     retrieval_goal_proven,
 )
+from nakama_kun.orchestration.retry_inputs import FailedAttempt, ValidationFailure
 from nakama_kun.orchestration.state import AgentState, RetryMemory
 from nakama_kun.orchestration.task_classifier import (
     TASK_TYPE_RETRIEVAL,
@@ -49,7 +50,18 @@ def _empty_retry_memory() -> RetryMemory:
         "failed_validations": [],
         "reviewer_feedback": [],
         "failed_attempt_signatures": [],
+        "failed_attempts": [],
+        "validation_failures": [],
     }
+
+
+_STRING_MEMORY_KEYS = (
+    "completed_actions",
+    "failed_actions",
+    "failed_validations",
+    "reviewer_feedback",
+    "failed_attempt_signatures",
+)
 
 
 def _action_signature(name: str, arguments: dict[str, Any] | str) -> str:
@@ -127,11 +139,12 @@ def _build_retry_memory(
     failed_actions: list[str],
     failed_validations: list[str],
     feedback: str | None,
+    validation_failures: list[ValidationFailure] | None = None,
 ) -> RetryMemory:
     memory = _empty_retry_memory()
-    existing = state.get("retry_memory") or {}
-    for key in memory:
-        memory[key] = list(existing.get(key, []))  # type: ignore
+    existing: dict[str, Any] = dict(state.get("retry_memory") or {})
+    for key in _STRING_MEMORY_KEYS:
+        memory[key] = list(existing.get(key, []))  # type: ignore[literal-required]
 
     memory["completed_actions"].extend(completed_actions)
     memory["failed_actions"].extend(failed_actions)
@@ -139,21 +152,22 @@ def _build_retry_memory(
     if feedback:
         memory["reviewer_feedback"].append(feedback)
 
+    attempts: list[FailedAttempt] = list(existing.get("failed_attempts", []))
     for entry in state.get("tool_results", []):
         if not entry.get("success", False):
             memory["failed_attempt_signatures"].append(
                 _action_signature(entry.get("tool", ""), entry.get("arguments", {}))
             )
+            attempt = entry.get("failed_attempt")
+            if isinstance(attempt, dict) and attempt not in attempts:
+                attempts.append(attempt)  # type: ignore[arg-type]
+    memory["failed_attempts"] = attempts
+    checks = list(existing.get("validation_failures", []))
+    checks.extend(v for v in validation_failures or [] if v not in checks)
+    memory["validation_failures"] = checks
 
-    for key, values in memory.items():
-        seen = set()
-        deduped = []
-        for value in values:  # type: ignore
-            if value in seen:
-                continue
-            seen.add(value)
-            deduped.append(value)
-        memory[key] = deduped  # type: ignore
+    for key in _STRING_MEMORY_KEYS:
+        memory[key] = list(dict.fromkeys(memory[key]))  # type: ignore[literal-required]
     return memory
 
 
@@ -592,9 +606,9 @@ def make_executor_node(
             max(RESEARCH_THRESHOLD - research_actions_used, 0),
         )
         delivery_mode = state.get("delivery_mode", False)
-        failed_attempt_signatures = set(
-            (state.get("retry_memory") or {}).get("failed_attempt_signatures", [])
-        )
+        from nakama_kun.orchestration.retry_inputs import RetryGuard, workspace_root_of
+
+        retry_guard = RetryGuard(state, workspace_root_of(tool_registry, state.get("workspace_root")))
 
         early_stop_telemetry = state.get("early_stop_telemetry")
 
@@ -661,6 +675,7 @@ def make_executor_node(
 
                 logger.info(f"[LangGraph] Dispatching tool {name} with args: {arguments}")
                 error: str | None = None
+                repeat_blocked = False
                 if delivery_mode and missing_artifacts and name in EXPLORATION_TOOLS:
                     error = (
                         f"BUDGET EXHAUSTED: RESEARCH PHASE COMPLETE. Tool '{name}' is blocked. "
@@ -673,9 +688,12 @@ def make_executor_node(
                     logger.warning(
                         f"[LangGraph] Blocked exploratory tool call {name} in delivery mode."
                     )
-                elif (
-                    previous_attempt and previous_attempt.get("last_result") is False
-                ) or signature in failed_attempt_signatures:
+                elif retry_guard.blocks(
+                    signature, [*state.get("tool_results", []), *new_tool_results]
+                ):
+                    # Same normalized call, and none of its relevant workspace
+                    # inputs changed since it failed: running it again is futile.
+                    repeat_blocked = True
                     error = (
                         "Identical tool call already failed. "
                         "WARNING: This action already failed. Choose a different strategy."
@@ -707,8 +725,15 @@ def make_executor_node(
                     "last_result": success,
                     "last_error": error,
                 }
-                if not success:
-                    failed_attempt_signatures.add(signature)
+                failed_attempt = None
+                if not success and not repeat_blocked:
+                    failed_attempt = retry_guard.record(
+                        name,
+                        signature,
+                        arguments,
+                        error or content,
+                        [*state.get("tool_results", []), *new_tool_results],
+                    )
 
                 tool_result_msg = Message(
                     role="tool",
@@ -748,6 +773,7 @@ def make_executor_node(
                         "error": error,
                         "attempt_count": attempt_count,
                         "attempt_signature": signature,
+                        **({"failed_attempt": failed_attempt} if failed_attempt else {}),
                     }
                 )
 
@@ -1396,6 +1422,7 @@ def make_planner_agent_node(chat_service: ChatService, tool_registry: ToolRegist
                         f"  Output/Error: {content_snippet}"
                     )
             failed_validations = []
+            validation_failures: list[ValidationFailure] = []
             report = state.get("verification_report")
             if report:
                 all_artifacts = report.files_created + report.files_modified
@@ -1408,6 +1435,17 @@ def make_planner_agent_node(chat_service: ChatService, tool_registry: ToolRegist
                         failed_validations.append(f"- Referenced file does not exist: {ec.path}")
                 for cr in report.command_results:
                     if not cr.success:
+                        summary = cr.test_summary or {}
+                        validation_failures.append(
+                            {
+                                "cmd": cr.cmd,
+                                "exit_code": cr.exit_code,
+                                "passed": summary.get("passed"),
+                                "failed": summary.get("failed"),
+                                "errors": summary.get("errors"),
+                                "output": (cr.stdout_snippet or "")[:500],
+                            }
+                        )
                         if cr.test_summary:
                             failed_validations.append(
                                 f"- Test runner command failed: '{cr.cmd}' (Exit code: {cr.exit_code})\n"
@@ -1436,6 +1474,7 @@ def make_planner_agent_node(chat_service: ChatService, tool_registry: ToolRegist
                 failed_actions=previous_failures,
                 failed_validations=failed_validations,
                 feedback=state.get("reviewer_feedback"),
+                validation_failures=validation_failures,
             )
         else:
             retry_memory = state.get("retry_memory") or _empty_retry_memory()

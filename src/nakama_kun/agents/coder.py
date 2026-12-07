@@ -160,9 +160,9 @@ class CoderAgent(BaseAgent):
             max(RESEARCH_THRESHOLD - research_actions_used, 0),
         )
         delivery_mode = state.get("delivery_mode", False)
-        failed_attempt_signatures = set(
-            (state.get("retry_memory") or {}).get("failed_attempt_signatures", [])
-        )
+        from nakama_kun.orchestration.retry_inputs import RetryGuard, workspace_root_of
+
+        retry_guard = RetryGuard(state, workspace_root_of(self.tool_registry, state.get("workspace_root")))
 
         early_stop_telemetry = state.get("early_stop_telemetry")
 
@@ -236,6 +236,7 @@ class CoderAgent(BaseAgent):
 
                 logger.info(f"[CoderAgent] Dispatching tool {final_name} with args: {final_arguments}")
                 error: str | None = None
+                repeat_blocked = False
 
                 if block_reason:
                     error = block_reason
@@ -255,9 +256,12 @@ class CoderAgent(BaseAgent):
                     logger.warning(
                         f"[CoderAgent] Blocked exploratory tool call {final_name} in delivery mode."
                     )
-                elif (
-                    previous_attempt and previous_attempt.get("last_result") is False
-                ) or signature in failed_attempt_signatures:
+                elif retry_guard.blocks(
+                    signature, [*state.get("tool_results", []), *new_tool_results]
+                ):
+                    # Same normalized call, and none of its relevant workspace
+                    # inputs changed since it failed: running it again is futile.
+                    repeat_blocked = True
                     error = (
                         "Identical tool call already failed. "
                         "WARNING: This action already failed. Choose a different strategy."
@@ -289,8 +293,15 @@ class CoderAgent(BaseAgent):
                     "last_result": success,
                     "last_error": error,
                 }
-                if not success:
-                    failed_attempt_signatures.add(signature)
+                failed_attempt = None
+                if not success and not repeat_blocked:
+                    failed_attempt = retry_guard.record(
+                        final_name,
+                        signature,
+                        final_arguments,
+                        error or content,
+                        [*state.get("tool_results", []), *new_tool_results],
+                    )
 
                 tool_result_msg = Message(
                     role="tool",
@@ -310,6 +321,8 @@ class CoderAgent(BaseAgent):
                 }
                 if result.metadata.get("write_snapshot"):
                     tool_record["write_snapshot"] = result.metadata["write_snapshot"]
+                if failed_attempt is not None:
+                    tool_record["failed_attempt"] = failed_attempt
                 new_tool_results.append(tool_record)
 
                 if success and early_stop and not goal_satisfied:

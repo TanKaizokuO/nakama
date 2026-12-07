@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 
@@ -116,7 +117,8 @@ def test_verification_layer_parses_json() -> None:
 async def test_run_command_truncation(tmp_path: object) -> None:
     tool = RunCommandTool(cwd=str(tmp_path))
     # Make a very long string exceeding _MAX_OUTPUT_CHARS (8000)
-    large_cmd = "python3 -c 'print(\"x\" * 10000)'"
+    Path(str(tmp_path), "big.py").write_text('print("x" * 10000)\n')
+    large_cmd = "python3 big.py"
     result = await tool.execute(cmd=large_cmd)
     assert result.success
 

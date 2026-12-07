@@ -12,7 +12,8 @@ The classifier is deliberately conservative: it tokenises the command with
 ``shlex``, splits it on shell operators and classifies every simple command.
 Forms it cannot inspect (command substitution, subshells, here-docs,
 background jobs, nested ``sh -c`` code, piping into an interpreter) are
-denied rather than guessed at.  Unknown programs need approval.
+denied rather than guessed at.  Inline interpreter code (``python -c``,
+``node -e``) and unknown programs need approval.
 
 This is a policy, not a sandbox.  An allowed interpreter (``python``,
 ``node``) can still do anything the user account can do; see
@@ -388,8 +389,7 @@ def _classify_segment(seg: _Segment, cwd: Path, root: Path) -> tuple[Verdict, st
         return Verdict.DENY, "shell control structures are not supported", cwd
     if name in _SYSTEM_DESTRUCTIVE or name.startswith("mkfs"):
         return Verdict.DENY, f"system-level destructive command ({name})", cwd
-    if seg.piped_into and (name in _SHELLS or name in _INTERPRETERS
-                           or re.fullmatch(r"python\d(\.\d+)?", name)):
+    if seg.piped_into and (name in _SHELLS or name in _INTERPRETERS or _is_python(name)):
         return Verdict.DENY, f"piping into an interpreter ({name})", cwd
     if name in _SHELLS:
         if any(a.startswith("-") and "c" in a for a in args if not a.startswith("--")):
@@ -493,10 +493,56 @@ def _classify_segment(seg: _Segment, cwd: Path, root: Path) -> tuple[Verdict, st
             return Verdict.ALLOW, "env listing", cwd
         return Verdict.APPROVAL_REQUIRED, f"{name} runs arbitrary commands", cwd
 
-    if name in _READ_ONLY or name in _DEV_TOOLS or re.fullmatch(r"python\d(\.\d+)?", name):
+    if _is_python(name) and _python_inline_code(args):
+        return Verdict.APPROVAL_REQUIRED, f"runs inline code ({name} -c)", cwd
+    if name == "node" and _node_inline_code(args):
+        return Verdict.APPROVAL_REQUIRED, "runs inline code (node -e/-p)", cwd
+
+    if name in _READ_ONLY or name in _DEV_TOOLS or _is_python(name):
         return Verdict.ALLOW, name, cwd
 
     return Verdict.APPROVAL_REQUIRED, f"unrecognised program ({name})", cwd
+
+
+def _is_python(name: str) -> bool:
+    return name in {"python", "python3"} or re.fullmatch(r"python\d(\.\d+)?", name) is not None
+
+
+def _python_inline_code(args: list[str]) -> bool:
+    """True when the interpreter options include ``-c`` (alone or clustered, e.g. ``-Ic``).
+
+    Scanning stops at the script operand, ``-m`` or ``-``: later tokens belong
+    to the program, not to the interpreter.
+    """
+    it = iter(args)
+    for a in it:
+        if a in {"-", "--"} or not a.startswith("-"):
+            return False
+        if a.startswith("--"):
+            continue
+        cluster = a[1:]
+        for i, ch in enumerate(cluster):
+            if ch == "c":
+                return True
+            if ch == "m":  # module mode: the rest are the module's arguments
+                return False
+            if ch in "WXQ":  # this option's value is the rest of the cluster or the next token
+                if i == len(cluster) - 1:
+                    next(it, None)
+                break
+    return False
+
+
+def _node_inline_code(args: list[str]) -> bool:
+    """True when node is given code on the command line (``-e``, ``-p``, ``--eval``, ``--print``)."""
+    for a in args:
+        if a == "--" or not a.startswith("-"):
+            return False
+        if a in {"-e", "-p", "-pe", "-ep", "--eval", "--print"} or a.startswith(
+            ("--eval=", "--print=")
+        ):
+            return True
+    return False
 
 
 def classify_command(cmd: str, workspace_root: str | os.PathLike[str]) -> PolicyDecision:

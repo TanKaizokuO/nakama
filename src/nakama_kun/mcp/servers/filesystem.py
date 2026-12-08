@@ -3,7 +3,8 @@
 Allowed roots come from ``NAKAMA_FS_ALLOWED_ROOTS`` (``os.pathsep``-separated),
 falling back to ``WORKSPACE_ROOT``, then the process working directory. Every
 path is resolved (symlinks followed) and must land inside a root, otherwise the
-tool returns an ``ERROR`` and touches nothing. Directory walks never follow
+tool returns an ``ERROR`` and touches nothing. Writes are also refused anywhere inside
+a ``.git`` directory or file (``assert_writable_path``). Directory walks never follow
 symlinks and omit entries whose resolved target is outside the roots.
 """
 
@@ -16,7 +17,7 @@ from pathlib import Path
 from mcp.server.fastmcp import FastMCP
 
 from nakama_kun.tools.exceptions import PathEscapeError
-from nakama_kun.tools.safety import is_within_workspace
+from nakama_kun.tools.safety import assert_writable_path, is_within_workspace
 
 mcp = FastMCP("filesystem")
 
@@ -45,6 +46,18 @@ def _confine(path: str) -> Path:
     return resolved
 
 
+def _confine_write(path: str) -> Path:
+    """Like :func:`_confine`, plus the shared write guard (no writes inside ``.git``)."""
+    roots = _allowed_roots()
+    resolved = _confine(path)
+    # _confine proved the path is inside a root; check it against every root that
+    # contains it, so overlapping roots cannot hide a .git component.
+    for root in roots:
+        if _in_roots(resolved, [root]):
+            assert_writable_path(resolved, root)
+    return resolved
+
+
 @mcp.tool()
 def read_file(path: str) -> str:
     """Read the content of a file.
@@ -69,7 +82,7 @@ def write_file(path: str, content: str) -> str:
     Usage: Create or overwrite a file with specific text content.
     """
     try:
-        abs_path = _confine(path)
+        abs_path = _confine_write(path)
         dir_name = os.path.dirname(abs_path)
         if dir_name:
             os.makedirs(dir_name, exist_ok=True)

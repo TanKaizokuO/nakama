@@ -13,13 +13,49 @@ shell commands. It complements [SAFETY.md](SAFETY.md), which covers file-write a
   running project code) can still do anything the user account can do. Treat the workspace's
   own code as trusted, or run the agent inside a container or VM you control.
 - Git hooks and repository config (`.git/hooks/*`, `.git/config`) run code during otherwise
-  allowed commands such as `git commit` or `git log`. The policy does not stop the agent from
-  writing those files with its file tools; treat a workspace the agent can write as able to
-  run code through git.
+  allowed commands such as `git commit` or `git log`. The agent's file-write tools therefore
+  refuse to write inside `.git` (see [File writes and `.git`](#file-writes-and-git)). That
+  guard covers the file tools only: shell commands and project code the agent runs are still
+  not a sandbox (a hardlink to a `.git` file or a command that writes there is outside it).
 - Process-group cleanup bounds the lifetime of what a command starts. A descendant that
   deliberately calls `setsid` or double-forks out of the group is not tracked.
 - Linux is the verified platform. Process-group handling uses POSIX `killpg`; other platforms
   are not supported for `run_command`.
+
+## File writes and `.git`
+
+Source: `assert_writable_path` in `src/nakama_kun/tools/safety.py`, the one shared guard for
+every file-writing path. No tool re-implements it.
+
+- **Hard deny.** A write (create, modify, delete, or either end of a rename or move) is refused
+  when the target's resolved location has a `.git` component, whether it is a directory or a
+  gitfile, at any depth. That covers `.git/hooks/*`, `.git/config`, nested repositories,
+  submodule gitfiles (`sub/.git`) and a `.git` file at the workspace root. Approval does not
+  override it: the check runs before the approval prompt is offered, so the user is never asked,
+  and it runs again after approval and before any I/O, in case a symlink was swapped while the
+  user was deciding.
+- **Resolution first.** Paths are resolved (symlinks followed, `..` collapsed) before the check,
+  so `link -> .git`, `link -> .git/hooks` and a dangling `link -> .git/hooks/post-commit` are
+  caught, including chains of links.
+- **Name matching is wider than one platform**: case-insensitive (`.GIT`), Unicode-normalised,
+  ignoring zero-width characters, ignoring trailing dots and spaces (`.git.`, `.git `) and
+  matching the NTFS short name `GIT~1`. On a case-sensitive filesystem this also refuses a
+  directory literally named `.GIT`; that is intended. Look-alikes such as `.gitignore`,
+  `.github/`, `.gitattributes`, `my.git/` and `.git-hooks/` stay writable.
+- **Fail closed.** A path that cannot be verified (symlink loop, NUL byte, OS error) is refused.
+- **Wired into**: `SafetyManager.propose_change`, `apply_proposal` (before and after approval)
+  and `rollback_last` in `src/nakama_kun/safety/manager.py`, which is what the `write_file`
+  tool uses for create, update and delete; and `write_file` in the MCP filesystem server
+  (`src/nakama_kun/mcp/servers/filesystem.py`), checked against every allowed root that
+  contains the path. A tool added later that edits, patches, deletes or moves files must call
+  `assert_writable_path` (for a move, on source and destination); an inventory test fails when
+  a new write-looking tool appears that the tests do not cover.
+- **Reads are unchanged.** `read_file`, `list_files` and `search_files` may still read `.git`.
+- **Not covered**: shell commands (`run_command` stays subject to the command policy and is not
+  a sandbox), project code the agent runs, hardlinks created by a command that alias a `.git`
+  file under another name, and gitdirs relocated outside the `.git` name (`--separate-git-dir`,
+  bare repositories). Other `git` writes, for example `git config`, remain under the command
+  policy, where `git config` needs approval.
 
 ## Command policy (`run_command`)
 
@@ -98,5 +134,8 @@ best-effort pattern matching; do not put credentials in commands.
   including chaining and metacharacter bypasses), a no-spawn check for every blocked command in
   non-interactive mode, timeout and cancellation reaping a grandchild, output flood
   truncation, environment scrub and a secret sentinel that must not reach the child or logs.
+- `tests/security/test_git_write_denial.py`: the `.git` write deny (helper, `write_file`,
+  `SafetyManager` apply and rollback, MCP filesystem server) with nested repos, gitfiles,
+  case variants, symlinks and the no-approval-prompt check.
 - `tests/test_tools.py`, `tests/test_retrieval_safety.py`: result shape and the retrieval
   guard working together with the policy.

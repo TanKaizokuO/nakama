@@ -66,6 +66,7 @@ sequenceDiagram
     participant Graph as LangGraph Workflow
     participant Approve as WebApprovalProvider
 
+    WebUser->>API: POST /api/session {code} (one-time code -> HttpOnly cookie)
     WebUser->>API: GET /api/status (Load settings/RAG/MCP)
     WebUser->>API: GET /api/workspace/files (List code files)
     WebUser->>WS: Connect /api/ws/agent (Establish websocket)
@@ -86,7 +87,32 @@ sequenceDiagram
     Graph->>WS: Broadcast {"type": "done", "final_response": "Markdown Summary"}
 ```
 
+### Session Authentication and Origin Rules
+
+Implemented in `src/nakama_kun/web/auth.py`, `src/nakama_kun/web/__init__.py` and `src/nakama_kun/web/app.py`.
+
+**How to log in**
+1. Run `uv run nakama_kun web [--host H] [--port P]` (defaults `127.0.0.1:8000`). The terminal prints a clean URL (`http(s)://host:port/`, no query string or fragment) and a one-time sign-in code. The browser is opened automatically for non-wildcard hosts.
+2. Paste the code into the dashboard when it asks. The page POSTs `{"code": ...}` (JSON body, same-origin) to `/api/session`.
+3. On success the server answers `204` with a session cookie. The code is invalidated at that moment, so a second exchange fails with `401`.
+
+**Lifetimes**
+- Bootstrap code: valid once, for 15 minutes after startup. It is regenerated on every server start.
+- Session: 12 hours. Only one session is live at a time, and a server restart drops it.
+
+**Session cookie** (`nakama_session`): `HttpOnly`, `SameSite=Strict`, `Path=/`, `Max-Age=43200`, plus `Secure` when the request arrived over HTTPS. Nothing is stored in `localStorage` or `sessionStorage`, and no credential appears in a URL (old `?token=` links do nothing). The frontend calls the API with `credentials: 'same-origin'`.
+
+**Host and Origin checks**
+- `Host` must be in the allow-list for the bind: `127.0.0.1:<port>`, `localhost:<port>` and `[::1]:<port>` for loopback binds, or exactly `<host>:<port>` for a TLS non-loopback bind. Any other `Host` gets `403` on every API request.
+- State-changing methods (anything other than GET, HEAD, OPTIONS) and the WebSocket handshake must carry an `Origin` equal to `<scheme>://<Host>`. Missing or foreign origins get `403`; the WebSocket is closed before `accept`, so no message from it reaches a handler.
+- The WebSocket (`/api/ws/agent`) additionally needs a valid session cookie, otherwise it is refused.
+- Every `/api/*` route except `POST /api/session` requires the session cookie (`401` otherwise).
+- No CORS middleware is installed, and no `Access-Control-Allow-*` headers are sent. The dashboard is same-origin only.
+- Non-loopback binds are refused at startup unless `--ssl-certfile` and `--ssl-keyfile` are both given.
+- Codes and session ids are compared with `secrets.compare_digest` and are never logged.
+
 ### Key API Endpoints
+- `POST /api/session`: Exchanges the one-time sign-in code for the session cookie (the only unauthenticated API route).
 - `GET /api/status`: Checks active LLM settings, registered tools, and MCP connections.
 - `GET /api/workspace/files` / `file`: Exposes file browsing capabilities.
 - `GET /api/memory/conversations` / `tasks`: Queries the SQLite memory repository.

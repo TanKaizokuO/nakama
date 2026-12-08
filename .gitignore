@@ -86,3 +86,7 @@ logs/
 bench/results/*
 !bench/results/08cb770/
 !bench/results/08cb770/**
+# Live runs: only the frozen per-attempt ledgers the report is generated from.
+!bench/results/live/
+!bench/results/live/*/*/ledgers/*.jsonl
+bench/results/live/**/run.json

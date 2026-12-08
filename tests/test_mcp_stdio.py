@@ -149,7 +149,7 @@ async def test_handshake_discovery_and_call_over_real_stdio(servers: Servers) ->
         assert init is not None and init.tools is not None  # MCP initialize completed
 
         tools = {t.name: t for t in await client.list_tools()}
-        assert set(tools) == {"echo", "read_file", "whoami", "stall"}
+        assert set(tools) == {"echo", "read_file", "whoami", "stall", "slow"}
         assert tools["echo"].inputSchema["properties"]["text"]["type"] == "string"
 
         result = await client.call_tool("echo", {"text": "hi"})
@@ -198,7 +198,7 @@ async def test_tool_names_are_namespaced_across_servers(servers: Servers) -> Non
     try:
         await manager.connect_all()
         names = [t.name for t in manager.registry.list_tools()]
-        assert len(names) == len(set(names)) == 8
+        assert len(names) == len(set(names)) == 10
 
         # Built-in collision: both servers expose read_file, so both are renamed.
         assert not BUILT_INS & set(names)
@@ -245,6 +245,40 @@ async def test_stalled_call_times_out_and_is_not_success(servers: Servers) -> No
             assert (await echo.execute(text="after")).output == "alpha:after"
     finally:
         await manager.disconnect_all()
+
+
+@pytest.mark.anyio
+async def test_hung_call_without_a_budget_times_out_and_session_recovers(
+    servers: Servers, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MCP_CALL_TIMEOUT_S", "0.5")
+    servers.add("alpha")
+    manager = servers.manager()
+    try:
+        await manager.connect_all()
+        slow = manager.registry.find_tool("slow")
+        echo = manager.registry.find_tool("echo")
+        assert slow is not None and echo is not None
+
+        started = time.monotonic()
+        # The outer wait_for only keeps a regression from hanging the suite.
+        result = await asyncio.wait_for(slow.execute(seconds=3600), timeout=10)
+        assert time.monotonic() - started < 5
+        assert not result.success
+        assert result.error is not None and "did not answer" in result.error
+        assert "0.5s" in result.error
+
+        # The run is not crashed and the session still serves the next call.
+        assert (await asyncio.wait_for(echo.execute(text="after"), timeout=10)).output == (
+            "alpha:after"
+        )
+
+        # A call that finishes inside the timeout is unaffected.
+        quick = await asyncio.wait_for(slow.execute(seconds=0.05), timeout=10)
+        assert quick.success and quick.output == "alpha:slept"
+    finally:
+        await manager.disconnect_all()
+    assert not servers.live_pids()
 
 
 @pytest.mark.anyio
@@ -445,6 +479,7 @@ async def test_connect_all_survives_a_server_that_never_answers(servers: Servers
             "mcp_beta_read_file",
             "whoami",
             "stall",
+            "slow",
         }
     finally:
         await manager.disconnect_all()

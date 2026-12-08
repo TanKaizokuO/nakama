@@ -16,6 +16,13 @@ class PathEscapeError(ToolError):
     """Raised when a requested path resolves outside the workspace root."""
 
 
+class ProtectedPathError(ToolError):
+    """Raised when a write targets a protected location (anything inside ``.git``).
+
+    A hard deny: approval cannot override it.
+    """
+
+
 class CommandTimeoutError(ToolError):
     """Raised when a shell command exceeds the allowed execution time."""
 

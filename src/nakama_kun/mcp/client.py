@@ -3,7 +3,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
-from typing import Any
+from collections.abc import Awaitable
+from typing import Any, TypeVar
 
 from loguru import logger
 from mcp import ClientSession, StdioServerParameters
@@ -12,7 +13,18 @@ from mcp.types import CallToolResult, InitializeResult, Tool
 
 from nakama_kun.orchestration.budget import current_budget
 
+T = TypeVar("T")
+
 _SHUTDOWN_GRACE_S = 15.0
+DEFAULT_CALL_TIMEOUT_S = 120.0
+
+
+class MCPCallTimeout(Exception):
+    """An MCP request got no answer within the per-call timeout.
+
+    Deliberately not a ``TimeoutError``: ``TaskBudget.bounded`` turns that into a
+    task-ending stall, while this one is an ordinary tool error and the run goes on.
+    """
 
 
 class MCPClient:
@@ -31,8 +43,10 @@ class MCPClient:
         command: str,
         args: list[str],
         env: dict[str, str] | None = None,
+        call_timeout_s: float = DEFAULT_CALL_TIMEOUT_S,
     ) -> None:
         self.name = name
+        self.call_timeout_s = call_timeout_s
         self.command = command
         self.args = args
         self.env = env
@@ -130,18 +144,38 @@ class MCPClient:
             if not owner.done():
                 owner.cancel()
 
+    async def _request(self, awaitable: Awaitable[T], what: str) -> T:
+        """Await one request, bounded by the per-call timeout and any task budget.
+
+        The per-call timeout always applies, so a hung server cannot block a call
+        forever when no budget is active. Under a budget the call is also cut at
+        the budget's remaining time (``min(call timeout, remaining)``): the
+        per-call timeout is the inner bound and surfaces as ``MCPCallTimeout``;
+        the budget is the outer bound and ends the task as ``stalled``.
+        The session stays open after a timeout; if the server is wedged, the
+        next call times out too and ``MCPManager.reconnect`` replaces it.
+        """
+
+        async def limited() -> T:
+            try:
+                return await asyncio.wait_for(awaitable, timeout=self.call_timeout_s)
+            except TimeoutError:
+                raise MCPCallTimeout(
+                    f"MCP server '{self.name}' did not answer {what} within "
+                    f"{self.call_timeout_s:g}s; the call was cancelled"
+                ) from None
+
+        budget = current_budget()
+        if budget is not None:
+            return await budget.bounded(limited(), f"mcp '{self.name}' {what}")
+        return await limited()
+
     async def list_tools(self) -> list[Tool]:
         """Lists all tools exposed by the MCP server."""
         if self.session is None:
             raise RuntimeError(f"MCP client '{self.name}' is not connected.")
         try:
-            budget = current_budget()
-            if budget is not None:
-                result = await budget.bounded(
-                    self.session.list_tools(), f"mcp '{self.name}' list_tools"
-                )
-            else:
-                result = await self.session.list_tools()
+            result = await self._request(self.session.list_tools(), "list_tools")
             return list(result.tools)
         except Exception as e:
             logger.error(f"Failed to list tools for MCP server '{self.name}': {e}")
@@ -152,15 +186,11 @@ class MCPClient:
         if self.session is None:
             raise RuntimeError(f"MCP client '{self.name}' is not connected.")
         try:
-            # Under a task budget the call is cancelled at the task deadline and
-            # the task ends as ``stalled`` (BudgetStop is not an Exception).
-            budget = current_budget()
-            if budget is not None:
-                return await budget.bounded(
-                    self.session.call_tool(tool_name, arguments),
-                    f"mcp '{self.name}' tool '{tool_name}'",
-                )
-            return await self.session.call_tool(tool_name, arguments)
+            # Under a task budget the call is also cancelled at the task deadline
+            # and the task ends as ``stalled`` (BudgetStop is not an Exception).
+            return await self._request(
+                self.session.call_tool(tool_name, arguments), f"tool '{tool_name}'"
+            )
         except Exception as e:
             logger.error(f"Failed to call tool '{tool_name}' on MCP server '{self.name}': {e}")
             raise e

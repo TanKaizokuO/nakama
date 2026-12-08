@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from nakama_kun.mcp.auth import MCPAuthManager
 from nakama_kun.mcp.servers.browser import mcp as browser_mcp
 from nakama_kun.mcp.servers.filesystem import mcp as filesystem_mcp
@@ -106,8 +108,9 @@ def test_tool_metadata_docstring_parsing() -> None:
     assert adapter.usage_description == "Perform testing."
 
 
-def test_tool_executions_mock_mode(tmp_path: Path) -> None:
-    # 1. Filesystem read/write execution
+def test_tool_executions_mock_mode(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # 1. Filesystem read/write execution (confined to the allowed roots)
+    monkeypatch.setenv("NAKAMA_FS_ALLOWED_ROOTS", str(tmp_path))
     test_file = os.path.join(str(tmp_path), "test.txt")
     write_func = filesystem_mcp._tool_manager._tools["write_file"].fn
     read_func = filesystem_mcp._tool_manager._tools["read_file"].fn

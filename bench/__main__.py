@@ -1,4 +1,4 @@
-"""Command line: ``python -m bench <replay|validate|build-replay|report>``."""
+"""Command line: ``python -m bench <replay|live|validate|build-replay|report>``."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import json
 import sys
 from pathlib import Path
 
-from bench import manifest, report, runner, scripts
+from bench import live, live_report, manifest, report, runner, scripts
 
 DEFAULT_RESULTS = manifest.BENCH_DIR / "results"
 
@@ -62,15 +62,51 @@ def _cmd_replay(args: argparse.Namespace) -> int:
 
 
 def _cmd_report(args: argparse.Namespace) -> int:
-    artifact = json.loads(Path(args.result).read_text(encoding="utf-8"))
-    Path(args.out).write_text(report.render(artifact), encoding="utf-8")
+    if args.live is not None:
+        dirs = [Path(d) for d in args.live] or live_report.discover(live.LIVE_RESULTS)
+        try:
+            runs = [live_report.load_run(d, allow_subset=args.allow_subset) for d in dirs]
+            text = live_report.render(runs)
+        except live_report.LedgerRejected as exc:
+            print(f"REJECTED: {exc}")
+            return 2
+    else:
+        artifact = json.loads(Path(args.result).read_text(encoding="utf-8"))
+        text = report.render(artifact)
+    Path(args.out).write_text(text, encoding="utf-8")
     print(f"wrote {args.out}")
     return 0
 
 
-def _cmd_live(_: argparse.Namespace) -> int:
-    print("live mode is not implemented: live runs are an owner-run gate (see bench/README.md).")
-    return 2
+def _cmd_live(args: argparse.Namespace) -> int:
+    config = live.LiveConfig(
+        revision=args.revision, model=args.model, repeats=args.repeats, max_usd=args.max_usd,
+        cases=args.cases.split(",") if args.cases else None, ablation=args.ablation,
+        effort=args.effort, max_output_tokens=args.max_output_tokens, jobs=args.jobs,
+        out=Path(args.out) if args.out else None,
+        env_file=Path(args.env_file) if args.env_file else None,
+    )
+    try:
+        result = live.run_live(config, progress=lambda line: print(line, flush=True))
+    except live.PreflightError as exc:
+        print(f"PREFLIGHT FAILED (no model call was made): {exc}")
+        return 2
+    h = result["header"]
+    spend = result["spend"]
+    print(f"\nLIVE  revision={h['revision']['sha']}  model={h['model']['id']}  ablation={h['ablation']}")
+    for res in result["results"]:
+        u = res.get("ledger_summary", {}).get("usage", {})
+        c = res.get("ledger_summary", {}).get("cost", {})
+        print(
+            f"  {res['id']}.r{res['repeat']}: {'PASS' if res['passed'] else 'FAIL'} [{res['status']}] "
+            f"calls={res.get('ledger_summary', {}).get('model_requests', 0)} "
+            f"in={u.get('input_tokens')} out={u.get('output_tokens')} "
+            f"est_usd={c.get('estimated_usd')} wall_s={res.get('wall_seconds')}"
+        )
+    print(f"estimated spend (not a bill): ${spend['estimated_spend_usd']:.4f} of ${spend['cap_usd']:.2f} cap"
+          + (f"; STOPPED: {spend['stopped']}" if spend["stopped"] else ""))
+    print(f"ledgers: {result['out']}")
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -88,9 +124,27 @@ def main(argv: list[str] | None = None) -> int:
     p_rep.add_argument("--adapter", choices=("auto", "baseline"), default="auto")
     p_rep.add_argument("--check", help="compare scores against a committed result.json")
     p_rep.set_defaults(func=_cmd_replay)
-    sub.add_parser("live", help="reserved; refuses to run").set_defaults(func=_cmd_live)
-    p_report = sub.add_parser("report", help="render RESULTS.md from a result.json")
+    p_live = sub.add_parser("live", help="run cases against a real model via OpenRouter (paid; owner-run)")
+    p_live.add_argument("--revision", required=True, help="git revision, or 'current' for the working tree")
+    p_live.add_argument("--model", required=True, help="exact OpenRouter model id")
+    p_live.add_argument("--repeats", type=int, required=True)
+    p_live.add_argument("--max-usd", type=float, required=True, help="hard cap on estimated spend")
+    p_live.add_argument("--cases", help="comma-separated case ids (default: all 24)")
+    p_live.add_argument("--ablation", choices=live.ABLATIONS, default="none")
+    p_live.add_argument("--effort", default=live.DEFAULT_EFFORT, help="pinned reasoning effort, or 'none'")
+    p_live.add_argument("--max-output-tokens", type=int, default=live.DEFAULT_MAX_OUTPUT_TOKENS)
+    p_live.add_argument("--jobs", type=int, default=2)
+    p_live.add_argument("--out", help="output directory (default bench/results/live/<sha>/<ablation>)")
+    p_live.add_argument("--env-file", help=f".env holding {live.KEY_ENV} (default: repo or main checkout)")
+    p_live.set_defaults(func=_cmd_live)
+    p_report = sub.add_parser("report", help="render RESULTS.md (replay result.json, or live ledgers)")
+    p_report.add_argument("--format", choices=("markdown",), default="markdown")
     p_report.add_argument("--result", default=str(DEFAULT_RESULTS / "08cb770" / "result.json"))
+    p_report.add_argument(
+        "--live", nargs="*", default=None,
+        help="render from live run directories (none given: every run under bench/results/live)",
+    )
+    p_report.add_argument("--allow-subset", action="store_true", help="accept live runs of fewer than 24 cases")
     p_report.add_argument("--out", default=str(manifest.BENCH_DIR / "RESULTS.md"))
     p_report.set_defaults(func=_cmd_report)
     args = parser.parse_args(argv)

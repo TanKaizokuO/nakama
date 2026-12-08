@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
 from typing import Any
 
 from loguru import logger
@@ -36,6 +37,15 @@ class MCPManager:
         self.conflicts_renamed = 0
         # A server that does not finish the MCP handshake in this long is skipped.
         self.connect_timeout_s = 30.0
+
+    def _server_env(self, name: str, env: dict[str, str] | None) -> dict[str, str] | None:
+        """Per-server environment; the filesystem server is confined to the workspace root."""
+        if name != "filesystem" or not self.workspace_root:
+            return env
+        merged = dict(env or {})
+        if "NAKAMA_FS_ALLOWED_ROOTS" not in merged and "NAKAMA_FS_ALLOWED_ROOTS" not in os.environ:
+            merged.setdefault("WORKSPACE_ROOT", self.workspace_root)
+        return merged
 
     async def connect_all(self) -> None:
         """Connects to all configured MCP servers asynchronously.
@@ -112,7 +122,8 @@ class MCPManager:
             name=name,
             command=cfg.command,
             args=cfg.args,
-            env=cfg.env,
+            env=self._server_env(name, cfg.env),
+            call_timeout_s=self.settings.mcp_call_timeout_s,
         )
         self.clients[name] = client
         try:

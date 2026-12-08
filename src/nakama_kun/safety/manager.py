@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 
 from nakama_kun.safety.models import ApprovalProvider, FileChangeProposal
-from nakama_kun.tools.safety import assert_within_workspace
+from nakama_kun.tools.safety import assert_writable_path
 
 
 class SafetyManager:
@@ -19,8 +19,8 @@ class SafetyManager:
         self, path: str | Path, proposed_content: str | None, change_type: str | None = None
     ) -> FileChangeProposal:
         """Resolve the path, read current file content, generate a diff, and return a proposal."""
-        # 1. Resolve and check path safety
-        safe_path = assert_within_workspace(path, self.workspace_root)
+        # 1. Resolve and check path safety (workspace confinement and the .git hard deny)
+        safe_path = assert_writable_path(path, self.workspace_root)
         rel_path = safe_path.relative_to(self.workspace_root)
 
         # 2. Retrieve original content
@@ -55,8 +55,13 @@ class SafetyManager:
         self, proposal: FileChangeProposal, provider: ApprovalProvider
     ) -> bool:
         """Submit the proposal to the provider. If approved, make changes and record rollback info."""
+        # Hard deny first: approval must never be offered for, or override, a protected
+        # path. Re-checked after approval, because the path may have been swapped for
+        # a symlink while the user was deciding.
+        assert_writable_path(proposal.file_path, self.workspace_root)
         if not await provider.request_approval(proposal):
             return False
+        assert_writable_path(proposal.file_path, self.workspace_root)
 
         # Apply change
         if proposal.change_type in ("create", "update"):
@@ -80,6 +85,8 @@ class SafetyManager:
         if not self.history:
             return False
 
+        # Rollback writes too: refuse before popping so a refused entry stays visible.
+        assert_writable_path(self.history[-1].file_path, self.workspace_root)
         proposal = self.history.pop()
 
         if proposal.change_type == "create":

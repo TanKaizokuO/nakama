@@ -196,17 +196,37 @@ def run_hidden_tests(case: dict[str, Any], final_ws: Path, work: Path) -> scorin
     return scoring.HiddenTestResult(passed + failed + errors, passed, failed, errors, code, timed_out)
 
 
-def run_case(case: dict[str, Any], rev: Revision, adapter: str, work_root: Path) -> dict[str, Any]:
+def _budget_summary(result: dict[str, Any]) -> dict[str, Any] | None:
+    """Deterministic slice of the task budget report (no timings); None if no budget ran."""
+    report = (result.get("metrics") or {}).get("budget")
+    if not isinstance(report, dict):
+        return None
+    return {
+        "outcome": report.get("outcome"),
+        "limits": report.get("limits"),
+        "tool_calls_dispatched": report.get("tool_calls_dispatched"),
+    }
+
+
+def run_case(
+    case: dict[str, Any],
+    rev: Revision,
+    adapter: str,
+    work_root: Path,
+    live: dict[str, Any] | None = None,
+    extra_env: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Run and score one case. ``live`` switches the worker to the relay provider."""
     cid = case["id"]
-    work = work_root / cid
+    work = work_root / (live["attempt"] if live else cid)
     sandbox = work / "sandbox"
     sandbox.mkdir(parents=True)
     workspace = work / "workspace"
     shutil.copytree(manifest.FIXTURES_DIR / case["fixture"] / "workspace", workspace)
     initial = canon.snapshot(workspace)
     initial_all = canon.snapshot(workspace, include_runtime=True)
-    env = scrubbed_env(sandbox, rev.app_src)
-    spec = {
+    env = {**scrubbed_env(sandbox, rev.app_src), **(extra_env or {})}
+    spec: dict[str, Any] = {
         "case_id": cid,
         "goal": case["goal"],
         "workspace": str(workspace),
@@ -214,8 +234,11 @@ def run_case(case: dict[str, Any], rev: Revision, adapter: str, work_root: Path)
         "ledger_path": str(work / "ledger.jsonl"),
         "result_path": str(work / "result.json"),
         "wall_budget_s": case["budgets"]["wall_s"],
+        "budgets": case["budgets"],
         "adapter": adapter,
     }
+    if live:
+        spec["live"] = live
     spec_path = work / "spec.json"
     spec_path.write_text(json.dumps(spec), encoding="utf-8")
     started = time.perf_counter()
@@ -265,7 +288,7 @@ def run_case(case: dict[str, Any], rev: Revision, adapter: str, work_root: Path)
     if not source_ok:
         score.passed = False
         score.reasons.append(f"app was imported from {app_file}, not the staged revision")
-    return {
+    case_result: dict[str, Any] = {
         "id": cid,
         "category": case["category"],
         "passed": score.passed,
@@ -281,6 +304,13 @@ def run_case(case: dict[str, Any], rev: Revision, adapter: str, work_root: Path)
         "_events": events,
         "_wall": wall,
     }
+    # Only a run that applied a TaskBudget has a budget outcome. Revisions without
+    # budget support (the pinned baseline adapter) get no key at all, which keeps
+    # their artifact in the schema they were pinned with and keeps --check strict.
+    budget = _budget_summary(result)
+    if budget is not None:
+        case_result["budget"] = budget
+    return case_result
 
 
 def summarize_cases(cases: list[dict[str, Any]]) -> dict[str, Any]:

@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING, Any
 from loguru import logger
 
 from nakama_kun.orchestration.test_parser import parse_test_results
+from nakama_kun.tools.safety import is_within_workspace
 
 if TYPE_CHECKING:
     from nakama_kun.orchestration.state import AgentState
@@ -503,8 +504,16 @@ def _read_file_artifact(
 ) -> tuple[FileArtifact, bool]:
     """Read a file and return (FileArtifact, was_already_known_before_execution)."""
     resolved = Path(path) if Path(path).is_absolute() else Path(workspace_root) / path
-    exists = resolved.exists()
     was_known = path in previously_known
+    if not is_within_workspace(resolved, workspace_root):
+        # Fail closed: nothing outside the workspace is read, hashed or reported.
+        return FileArtifact(
+            path=str(resolved),
+            exists=False,
+            content_snippet="[outside workspace: not read]",
+            size_bytes=0,
+        ), was_known
+    exists = resolved.exists()
 
     content_snippet = ""
     size_bytes = 0
@@ -530,10 +539,16 @@ def _snapshot_workspace(workspace_root: str, max_files: int = 200) -> list[str]:
     paths: list[str] = []
     skip_dirs = {".git", "__pycache__", ".venv", ".mypy_cache", ".pytest_cache", ".ruff_cache", "node_modules"}
     try:
-        for dirpath, dirnames, filenames in os.walk(root):
-            # Prune skipped dirs in-place
-            dirnames[:] = [d for d in dirnames if d not in skip_dirs]
+        for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+            # Prune skipped dirs and directory links that leave the workspace
+            dirnames[:] = [
+                d
+                for d in dirnames
+                if d not in skip_dirs and is_within_workspace(Path(dirpath) / d, root)
+            ]
             for fname in filenames:
+                if not is_within_workspace(Path(dirpath) / fname, root):
+                    continue
                 rel = str(Path(dirpath).relative_to(root) / fname)
                 paths.append(rel)
                 if len(paths) >= max_files:
@@ -622,7 +637,7 @@ class VerificationLayer:
                         if Path(path).is_absolute()
                         else Path(self._workspace_root) / path
                     )
-                    exists = resolved.exists()
+                    exists = is_within_workspace(resolved, self._workspace_root) and resolved.exists()
                     existence_checks.append(ExistenceCheck(path=str(resolved), exists=exists))
                     logger.debug(
                         f"[Verification] read_file: path={resolved} exists={exists}"
@@ -650,7 +665,11 @@ class VerificationLayer:
                         else Path(self._workspace_root) / path
                     )
                     existence_checks.append(
-                        ExistenceCheck(path=str(resolved), exists=resolved.exists())
+                        ExistenceCheck(
+                            path=str(resolved),
+                            exists=is_within_workspace(resolved, self._workspace_root)
+                            and resolved.exists(),
+                        )
                     )
 
         # Workspace snapshot

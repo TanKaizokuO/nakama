@@ -144,7 +144,7 @@ You have access to a capability registry of specialized agents:
 You must respond with a JSON object conforming to this schema. Do not include any text outside the JSON block:
 {
   "rationale": "Detail your logic for scheduling next agents and managing delegations.",
-  "next_agents": ["List of agent names (e.g. CoderAgent, SecurityAgent) to invoke next. Multiple agents in the list means they will be run in parallel."],
+  "next_agents": ["List of agent names (e.g. CoderAgent, SecurityAgent) to invoke next. Agents in one list are scheduled together, and their execution order is not guaranteed."],
   "delegations": [
     {
       "task": "Task description to perform",
@@ -162,7 +162,7 @@ Guidelines:
   * For simple documentation/retrieval questions, run RetrieverAgent first, then ReviewerAgent.
   * For code changes, run RetrieverAgent, then CoderAgent, then TestAgent, and finally ReviewerAgent.
   * For security checks/audits, run SecurityAgent then ReviewerAgent.
-- Parallel Execution: You can execute RetrieverAgent and SecurityAgent, or RetrieverAgent and TestAgent, or multiple reviewers in parallel if their tasks are independent and safe.
+- Grouping Agents: You can put RetrieverAgent and SecurityAgent, or RetrieverAgent and TestAgent, or multiple reviewers, in one next_agents list if their tasks are independent and safe. Their execution order is not guaranteed.
 - Conflict Resolution: If an agent failed or the reviewer rejected a task, update the delegation status to 'failed', read the feedback, and schedule the coder/appropriate agent to fix the issue.
 - Completion: When the reviewer has approved and the goal is satisfied, set status to 'done' and next_agents to ['final_response'].
 """

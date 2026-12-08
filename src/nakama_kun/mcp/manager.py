@@ -113,6 +113,7 @@ class MCPManager:
             command=cfg.command,
             args=cfg.args,
             env=cfg.env,
+            call_timeout_s=self.settings.mcp_call_timeout_s,
         )
         self.clients[name] = client
         try:

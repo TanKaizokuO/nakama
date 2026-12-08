@@ -37,6 +37,10 @@ class MCPSettings(BaseSettings):
         default=None, validation_alias="MCP_SERVERS_JSON"
     )
 
+    mcp_call_timeout_s: float = Field(
+        default=120.0, gt=0, validation_alias="MCP_CALL_TIMEOUT_S"
+    )
+
     def load_servers(self, workspace_root: str | None = None) -> dict[str, MCPServerConfig]:
         """Loads and parses the MCP server configurations.
 

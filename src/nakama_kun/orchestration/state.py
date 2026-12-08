@@ -42,6 +42,11 @@ class AgentState(TypedDict):
     # The user's input request/goal
     goal: str
 
+    # Resolved absolute workspace directory the run operates in. Seeded by the
+    # runner / entry points; evidence collection and memory scoping read it
+    # instead of falling back to the process cwd.
+    workspace_root: NotRequired[str | None]
+
     # The structured plan built by the Planner node
     plan: Plan | None
 

@@ -62,7 +62,9 @@ async def _run(spec: dict[str, Any], ledger: Ledger) -> dict[str, Any]:
             return dataclasses.asdict(res)
         from bench import adapter as baseline_adapter
 
-        return await baseline_adapter.run_agent_task(spec["goal"], chat_service, registry, router)
+        return await baseline_adapter.run_agent_task(
+            spec["goal"], chat_service, registry, router, workspace
+        )
 
     try:
         outcome = await asyncio.wait_for(invoke(), timeout=float(spec["wall_budget_s"]))

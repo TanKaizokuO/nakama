@@ -475,6 +475,7 @@ async def run_web_agent_flow(websocket: WebSocket, ctx: Any, text: str) -> None:
                 planner_service=ctx.planner_service,
                 tool_registry=ctx.tool_registry,
                 tool_router=ctx.tool_router,
+                workspace_root=str(Path(ctx.workspace_root).resolve()),
             ).compile()
 
             config = {"configurable": {"thread_id": task_id}}
@@ -488,6 +489,7 @@ async def run_web_agent_flow(websocket: WebSocket, ctx: Any, text: str) -> None:
 
             initial_state: dict[str, Any] = {
                 "goal": text,
+                "workspace_root": str(Path(ctx.workspace_root).resolve()),
                 "plan": None,
                 "required_artifacts": [],
                 "created_artifacts": [],

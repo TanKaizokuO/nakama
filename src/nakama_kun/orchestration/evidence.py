@@ -793,7 +793,12 @@ def build_evidence_snapshot(
 
     Reviewer approval and model prose play no part.
     """
-    root = Path(workspace_root or os.getcwd())
+    # The graph's workspace: the factory argument, else the ``workspace_root``
+    # state key the runner seeds. Only when neither is known do we fall back to
+    # the process cwd, and a modifying task then cannot complete (see below).
+    state_root = state.get("workspace_root")
+    known_root = workspace_root or (str(state_root) if isinstance(state_root, str | Path) and state_root else None)
+    root = Path(known_root or os.getcwd())
     tool_results: list[dict[str, Any]] = list(state.get("tool_results") or [])
     task_type = str(state.get("task_type") or "code_modification").lower()
     modifying = task_type not in _READ_ONLY_TASK_TYPES
@@ -840,6 +845,8 @@ def build_evidence_snapshot(
         elif _workspace_has_tests(root):
             required_because = "the workspace contains tests"
         failures, gaps = _gate_modifying(artifacts, validations, required_because)
+        if known_root is None:
+            gaps.append("the workspace root was not provided, so changes cannot be verified against it")
     else:
         failures = []
         gaps = [] if successful_outputs else ["no tool produced a successful output"]

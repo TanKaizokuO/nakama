@@ -17,6 +17,7 @@ The primary boundary check is `assert_within_workspace` (defined in [safety.py](
 
 ### Enforced at each filesystem operation (built-in tools)
 
+- Writes additionally go through `assert_writable_path`, which refuses any target inside `.git` (hard deny, no approval prompt; see [SECURITY.md](SECURITY.md#file-writes-and-git)).
 - `read_file`, `write_file` (via `SafetyManager.propose_change`), `list_files` and `search_files` check their input path with `assert_within_workspace` before touching the filesystem. `..` traversal, absolute paths outside the root, and prefix-sibling directories (for example `/ws-evil` next to `/ws`) are refused.
 - `search_files` re-checks **every candidate** found while walking (`is_within_workspace`) before any stat or read. A symlinked file or directory whose target lies outside the root contributes no lines, paths or metadata. Symlinked directories are not descended into.
 - `list_files` drops entries whose symlink target lies outside the root, so the listing reveals nothing about outside paths. Links that stay inside the root still work.

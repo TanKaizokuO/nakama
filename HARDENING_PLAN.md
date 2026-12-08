@@ -22,7 +22,7 @@ Measured 2026-12-07 on a clean copy of `08cb770` (Linux, Python 3.12, `uv`).
 | Slowest passing tests | 26 s `test_planner_agent_run`, 22 s `test_planner_agent_plan_creation`, 9 s `test_supervisor_dynamic_routing_and_workflow` |
 | `ruff check` (rules in `pyproject.toml`) | 309 findings, 249 auto-fixable, 11 undefined names (F821) |
 | `mypy src` (strict) | 93 errors in 28 files, including `telegram/handlers.py:201,208,290,297` reading an exception variable after its `except` block |
-| CI gates | Tests only. Ruff and mypy run with `continue-on-error: true` (`.github/workflows/ci.yml`). |
+| CI gates | Tests, `ruff check .` and `mypy src bench` are all blocking steps in `.github/workflows/ci.yml`; none sets `continue-on-error`. |
 | Coverage | Not measured yet |
 | Tracked runtime artifacts | About 27 MB: `.rag/`, `.nakama_rag/chroma.sqlite3`, `nakama_telemetry.jsonl`, `deepfake_full_text.txt`, `analysis_report_C-Learn.md` |
 

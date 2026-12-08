@@ -1,4 +1,4 @@
-# Offline replay benchmark
+# Benchmark: offline replay and live runs
 
 One command runs 24 synthetic cases against any checked-out revision of the app, with no network and no
 model calls:
@@ -20,7 +20,9 @@ live benchmark.
 | `python -m bench replay --revision <rev\|current> [--out DIR] [--cases a,b] [--jobs N] [--check result.json]` | Run all cases, write `result.json` and `ledgers/` to `--out` (default `bench/results/<rev>`; only `bench/results/08cb770/` is tracked). `--check` fails (exit 2) if scores differ from a saved artifact. |
 | `python -m bench validate` | Validate the manifest (24 cases: 8 retrieval, 8 edit, 4 recovery, 4 fault). |
 | `python -m bench build-replay [--check]` | Regenerate `bench/replay/*.json` from `bench/scripts.py`; `--check` fails if they are stale. |
-| `python -m bench report` | Render `bench/RESULTS.md` from the baseline `result.json`. |
+| `python -m bench report [--format markdown]` | Render `bench/RESULTS.md` from the baseline `result.json`. |
+| `python -m bench live --revision <rev> --model <id> --repeats N --max-usd X` | Paid live run via OpenRouter (owner-run; see below). |
+| `python -m bench report --format markdown --live [DIR ...]` | Render `bench/RESULTS.md` from frozen live ledgers. |
 
 Reproduce the published numbers: run the first command above with `--out bench/results/08cb770`, then
 `python -m bench report`.
@@ -83,8 +85,8 @@ sandbox, `.env` loading disabled), the app source from a `git archive` of the re
 an in-process socket guard that child Python processes inherit through `bench/_guard/sitecustomize.py`, plus an
 unprivileged network namespace (`unshare --net`) when the host allows it. Non-Python tools are only blocked where
 the namespace is available. The replay trust model assumes the scripted "model" is not hostile; the hidden
-oracle is outside the workspace but not protected from a hostile local process. Live runs need stronger isolation
-and are out of scope here.
+oracle is outside the workspace but not protected from a hostile local process. Live runs keep this sandbox and
+add a parent-side relay as the only network path (see below).
 
 ## Baseline
 
@@ -94,10 +96,48 @@ from `git archive`, with the baseline adapter (`bench/adapter.py`), because that
 runner build the same initial state and score the same cases identically. If fixtures, oracles or replay files
 change, recapture the baseline (a test compares `fixtures_sha256`).
 
-## Deferred: live runs
+## Live runs (owner-run, paid)
 
-Live measurement (a pinned Haiku model, at least three runs per case, paired comparisons) is a separate gate
-owned by the owner and is **not implemented**. `python -m bench live` exists only as a refusal so it cannot start
-by accident. The command shape reserved for it is
-`uv run python -m bench live --revision <sha> --model <model-id> --repeats 3`; it will need provider credentials
-supplied by the owner, a spending cap, and stronger process isolation before it is built.
+Live mode runs the same cases, fixtures, oracles, scorer and sandbox against a real model through OpenRouter. It
+makes paid calls, so the owner starts it; it is not part of CI (the tests use a fake HTTP transport).
+
+```bash
+uv run python -m bench live --revision <sha|current> --model anthropic/claude-haiku-5.5 --repeats 3 \
+    --max-usd <cap> [--cases a,b] [--ablation none|early-stop-off|verify-off] [--effort max] [--jobs 2]
+uv run python -m bench report --format markdown --live            # every run under results/live/
+```
+
+- **Preflight, fail-closed, before any paid call.** `OPENROUTER_API_KEY` must be in the environment or in the
+  repo's (or main checkout's) `.env`; it is never printed or written. The model id must be in OpenRouter's public
+  `/models` list (a free GET) and must support tools and the pinned reasoning effort; otherwise the run stops and
+  lists the closest ids. `--max-usd` is required. Its pricing, settings, revision, fixtures and hardware are pinned
+  into every ledger's header. An existing output directory is never overwritten.
+- **Isolation.** The worker keeps the replay sandbox (scrubbed environment, socket guard, network namespace) and
+  never holds the key. Its provider (`bench/live_provider.py`) sends each request over a Unix socket to a relay in
+  the parent (`bench/live.py`), which adds the model id and pinned settings
+  (`reasoning.effort`, `max_tokens` = min(16384, the app's own per-call cap where the revision has one),
+  `usage.include`, no provider fallbacks) and is the only code that reaches the network, only `openrouter.ai`.
+  The production provider abstraction is unchanged; message conversion reuses the app's `OpenRouterProvider`.
+  Reasoning tokens count against `max_tokens`: at effort `max` a call can spend the app's whole 8192-token cap on
+  reasoning and return no text (`finish_reason: length`), which the ledger records.
+- **Spend cap.** Before each call the relay reserves its worst-case cost (input bytes as an upper bound on input
+  tokens, plus the output cap, at the highest pinned per-token price) and refuses the call if the running estimate
+  plus reservations could pass `--max-usd`. That attempt ends `stopped:spend_cap` and every later attempt is
+  recorded as `not_run:budget`; all stay in the denominators. A call with unknown cost is charged its full
+  reservation.
+- **Usage and cost.** Ledgers record per-call tokens (input, output, reasoning, cached) as reported; missing usage
+  stays `null`. Cost is an estimate (OpenRouter's reported `usage.cost`, else reported tokens times pinned
+  prices), labelled as such, never a bill.
+- **Ablations** (paired runs on the same revision): `early-stop-off` sets `NAKAMA_EARLY_STOP=0` (refused on
+  revisions without the switch). `verify-off` is benchmark-only: `bench.worker.disable_verifier` replaces the
+  verifier node factory inside the worker before the graph is compiled, so the node records a skip and produces no
+  `verification_report`. No production bypass exists.
+- **Results.** `results/live/<sha12>/<ablation>/ledgers/<case>.r<k>.jsonl`, one self-contained ledger per
+  attempt (header, raw events, scored `attempt_end`), plus `run.json` (ignored by Git). Only the ledgers are
+  tracked when a run is published. `report --live` rebuilds `RESULTS.md` from them alone and rejects replay-only,
+  incomplete (missing attempts or end records, fewer than 24 cases without `--allow-subset`) and incompatible
+  (model, settings, fixtures, harness or repeats differ) ledgers. Without `--live`, `report` renders the replay
+  baseline as before.
+- **Fault cases in live mode** run on their workspaces as-is (the stalled dependency is in the workspace). The
+  malformed final report of `fault-invalid-model-report` is scripted in replay and is not injected into live
+  calls, so live mode measures how the real model reports that case.

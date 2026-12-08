@@ -9,13 +9,16 @@ import os
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 
+from bench import __main__ as bench_cli
 from bench import adapter as baseline_adapter
-from bench import canon, ledger, manifest, runner, scoring, scripts
+from bench import canon, ledger, live, live_report, manifest, runner, scoring, scripts
 from nakama_kun.ai.models.message import Message
 from nakama_kun.orchestration import runner as src_runner
 
@@ -565,3 +568,341 @@ def test_stage_revision_exports_without_touching_the_repo(tmp_path: Path) -> Non
         ["git", "status", "--porcelain"], cwd=runner.REPO_ROOT, capture_output=True, text=True
     ).stdout
     assert before == after
+
+
+# ---------------------------------------------------------------------------
+# Live mode (fake HTTP only; no network, no real key)
+# ---------------------------------------------------------------------------
+
+FAKE_KEY = "sk-or-test-not-a-real-key"
+FAKE_MODEL = "fake/model-1"
+
+
+def _fake_models() -> dict[str, Any]:
+    return {"data": [{
+        "id": FAKE_MODEL,
+        "canonical_slug": "fake/model-1-20260101",
+        "pricing": {"prompt": "0.0000001", "completion": "0.0000005"},
+        "supported_parameters": ["tools", "max_tokens", "reasoning"],
+        "reasoning": {"supported_efforts": ["max", "high"]},
+    }]}
+
+
+class FakeOpenRouter:
+    """httpx transport standing in for OpenRouter; records every request."""
+
+    def __init__(self, cost: float | None = 0.000125, usage: bool = True) -> None:
+        self.cost = cost
+        self.usage = usage
+        self.requests: list[httpx.Request] = []
+        self.completions: list[dict[str, Any]] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        assert request.url.host == "openrouter.ai"
+        if request.method == "GET" and request.url.path.endswith("/models"):
+            assert "authorization" not in request.headers
+            return httpx.Response(200, json=_fake_models())
+        assert request.headers["authorization"] == f"Bearer {FAKE_KEY}"
+        self.completions.append(json.loads(request.content))
+        usage: dict[str, Any] | None = None
+        if self.usage:
+            usage = {"prompt_tokens": 1000, "completion_tokens": 50, "total_tokens": 1050}
+            if self.cost is not None:
+                usage["cost"] = self.cost
+        return httpx.Response(200, json={
+            "model": FAKE_MODEL,
+            "choices": [{"message": {"content": "Nothing to report."}, "finish_reason": "stop"}],
+            "usage": usage,
+        })
+
+    @property
+    def transport(self) -> httpx.MockTransport:
+        return httpx.MockTransport(self)
+
+
+def _live_config(tmp_path: Path, **overrides: Any) -> live.LiveConfig:
+    base: dict[str, Any] = {
+        "revision": "current", "model": FAKE_MODEL, "repeats": 1, "max_usd": 1.0,
+        "cases": ["retr-single-fact"], "out": tmp_path / "out", "jobs": 1,
+        "env_file": tmp_path / "absent.env",
+    }
+    base.update(overrides)
+    return live.LiveConfig(**base)
+
+
+def test_live_preflight_fails_closed_without_a_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(live.KEY_ENV, raising=False)
+    (tmp_path / "empty.env").write_text("OTHER=1\n", encoding="utf-8")
+    fake = FakeOpenRouter()
+    with pytest.raises(live.PreflightError, match=live.KEY_ENV):
+        live.run_live(_live_config(tmp_path, env_file=tmp_path / "empty.env"), transport=fake.transport)
+    assert fake.requests == []
+    assert not (tmp_path / "out").exists()
+
+
+def test_live_preflight_rejects_an_unknown_model_before_any_call(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(live.KEY_ENV, FAKE_KEY)
+    fake = FakeOpenRouter()
+    with pytest.raises(live.PreflightError, match="closest ids") as err:
+        live.run_live(_live_config(tmp_path, model="fake/model-2"), transport=fake.transport)
+    assert FAKE_KEY not in str(err.value)
+    assert [r.method for r in fake.requests] == ["GET"]
+
+
+def test_live_preflight_rejects_an_unsupported_effort(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(live.KEY_ENV, FAKE_KEY)
+    fake = FakeOpenRouter()
+    with pytest.raises(live.PreflightError, match="reasoning effort"):
+        live.run_live(_live_config(tmp_path, effort="xhigh"), transport=fake.transport)
+    assert fake.completions == []
+
+
+def test_live_requires_a_positive_max_usd(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv(live.KEY_ENV, FAKE_KEY)
+    with pytest.raises(SystemExit) as exc:
+        bench_cli.main(["live", "--revision", "current", "--model", FAKE_MODEL, "--repeats", "1"])
+    assert exc.value.code == 2
+    assert "--max-usd" in capsys.readouterr().err
+    fake = FakeOpenRouter()
+    with pytest.raises(live.PreflightError, match="max-usd"):
+        live.run_live(_live_config(tmp_path, max_usd=0.0), transport=fake.transport)
+    assert fake.requests == []
+
+
+def test_spend_meter_refuses_before_the_cap_is_passed() -> None:
+    meter = live.SpendMeter(cap_usd=0.01)
+    assert meter.reserve(0.004)
+    meter.settle(0.004, 0.003)
+    assert meter.reserve(0.006)
+    meter.settle(0.006, None)  # unknown usage is charged the full reservation
+    assert meter.spent_usd == pytest.approx(0.009)
+    assert not meter.reserve(0.002)
+    assert meter.stopped is not None
+    assert not meter.reserve(0.0)  # once stopped, nothing else is sent
+    assert meter.spent_usd <= meter.cap_usd
+
+
+def test_pricing_worst_case_covers_cache_writes_and_long_prompt_tiers() -> None:
+    pricing = live.Pricing({
+        "prompt": "0.0000001", "completion": "0.0000005", "input_cache_write": "0.000000125",
+        "overrides": [{"min_prompt_tokens": 100000, "prompt": "0.0000005", "completion": "0.0000025"}],
+    })
+    assert pricing.worst_case_usd(1000, 100) == pytest.approx(1000 * 0.000000125 + 100 * 0.0000005)
+    assert pricing.worst_case_usd(200000, 0) == pytest.approx(200000 * 0.0000005)
+    assert pricing.estimate_usd(1000, 100) == pytest.approx(1000 * 0.0000001 + 100 * 0.0000005)
+
+
+def test_live_run_uses_the_relay_records_usage_and_never_leaks_the_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(live.KEY_ENV, FAKE_KEY)
+    fake = FakeOpenRouter()
+    result = live.run_live(_live_config(tmp_path), transport=fake.transport)
+    assert fake.completions, "the worker's calls must reach the fake through the relay"
+    body = fake.completions[0]
+    assert body["model"] == FAKE_MODEL
+    assert body["reasoning"] == {"effort": "max"}
+    assert body["max_tokens"] <= live.DEFAULT_MAX_OUTPUT_TOKENS
+    assert body["usage"] == {"include": True}
+    (res,) = result["results"]
+    assert res["status"] == "finished"
+    assert res["network_attempts"] == 0
+    out = tmp_path / "out"
+    text = "".join(p.read_text(encoding="utf-8") for p in out.rglob("*") if p.is_file())
+    assert FAKE_KEY not in text
+    ledger_path = out / "ledgers" / "retr-single-fact.r1.jsonl"
+    events = [json.loads(line) for line in ledger_path.read_text(encoding="utf-8").splitlines()]
+    assert events[0]["event"] == "live_header"
+    assert events[0]["model"]["pricing"]["prompt"] == "0.0000001"
+    ok = [e for e in events if e["event"] == "model_result" and e["outcome"] == "ok"]
+    assert ok and all(e["usage"]["input_tokens"] == 1000 for e in ok)
+    assert all(e["cost"]["billed_usd"] is None and e["cost"]["estimated_usd"] == 0.000125 for e in ok)
+    assert "not a bill" in ok[0]["cost"]["provenance"]
+    assert events[-1]["event"] == "attempt_end"
+
+
+def test_live_missing_usage_stays_unknown(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(live.KEY_ENV, FAKE_KEY)
+    fake = FakeOpenRouter(usage=False)
+    result = live.run_live(_live_config(tmp_path), transport=fake.transport)
+    summary = result["results"][0]["ledger_summary"]
+    assert summary["usage"]["input_tokens"] is None
+    assert summary["cost"]["estimated_usd"] is None
+    # Unknown cost is charged at the full reservation, never at zero.
+    assert result["spend"]["calls_cost_unknown_charged_at_reservation"] == len(fake.completions)
+    assert result["spend"]["estimated_spend_usd"] > 0
+
+
+def test_live_spend_cap_stops_the_run_and_marks_the_rest_not_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(live.KEY_ENV, FAKE_KEY)
+    fake = FakeOpenRouter(cost=0.003)
+    config = _live_config(tmp_path, repeats=2, max_usd=0.01)
+    result = live.run_live(config, transport=fake.transport)
+    first, second = result["results"]
+    assert first["status"] == live.STATUS_SPEND_CAP and first["passed"] is False
+    assert second["status"] == live.STATUS_NOT_RUN_BUDGET and second["passed"] is False
+    assert result["spend"]["stopped"]
+    assert result["spend"]["estimated_spend_usd"] <= config.max_usd
+    assert len(fake.completions) * 0.003 <= config.max_usd
+    ledger_path = tmp_path / "out" / "ledgers" / "retr-single-fact.r2.jsonl"
+    ledger_end = json.loads(ledger_path.read_text(encoding="utf-8").splitlines()[-1])
+    assert ledger_end["status"] == live.STATUS_NOT_RUN_BUDGET
+
+
+def test_live_refuses_to_overwrite_frozen_ledgers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(live.KEY_ENV, FAKE_KEY)
+    (tmp_path / "out" / "ledgers").mkdir(parents=True)
+    (tmp_path / "out" / "ledgers" / "x.jsonl").write_text("{}\n", encoding="utf-8")
+    fake = FakeOpenRouter()
+    with pytest.raises(live.PreflightError, match="never overwritten"):
+        live.run_live(_live_config(tmp_path), transport=fake.transport)
+    assert fake.completions == []
+
+
+def test_early_stop_ablation_is_refused_on_a_revision_without_the_switch(tmp_path: Path) -> None:
+    rev = runner.stage_revision(PINNED_SHA, tmp_path)
+    with pytest.raises(live.PreflightError, match="NAKAMA_EARLY_STOP"):
+        live.check_ablation("early-stop-off", rev.app_src)
+    live.check_ablation("verify-off", rev.app_src)
+    assert live.ablation_env("early-stop-off") == {"NAKAMA_EARLY_STOP": "0"}
+
+
+def test_verify_off_ablation_skips_the_verifier_in_the_worker_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    from bench import worker
+    from nakama_kun.orchestration import workflow
+
+    # monkeypatch restores the production factory after the test.
+    monkeypatch.setattr(workflow, "make_verifier_agent_node", workflow.make_verifier_agent_node)
+    worker.disable_verifier()
+    node = workflow.make_verifier_agent_node("/nonexistent", None)
+    update = asyncio.run(node({"agent_history": []}))
+    assert "verification_report" not in update
+    assert update["agent_history"][-1]["handoff"]["skipped"] is True
+
+
+# --- live report -----------------------------------------------------------
+
+
+def _write_live_run(
+    root: Path,
+    sha: str = "a" * 40,
+    ablation: str = "none",
+    repeats: int = 2,
+    model: str = FAKE_MODEL,
+    passed: Callable[[str, int], bool] | None = None,
+) -> Path:
+    mf = manifest.load_manifest()
+    header = {
+        "event": "live_header", "mode": "live", "label": "LIVE: test", "harness_version": "1",
+        "fixture_revision": mf.fixture_revision, "manifest_sha256": "m" * 64, "fixtures_sha256": "f" * 64,
+        "revision": {"requested": sha, "sha": sha, "tree_sha": "t", "dirty_src": False,
+                     "app_source_sha256": "s" * 64, "origin": "git archive"},
+        "provider": {"name": "openrouter", "base_url": live.OPENROUTER_BASE_URL, "key_source": "environment"},
+        "model": {"id": model, "canonical_slug": None,
+                  "pricing": {"prompt": "0.0000001", "completion": "0.0000005"}},
+        "settings": live.pinned_settings("max", 16384), "pricing_pinned_at": "2026-12-08",
+        "ablation": ablation, "repeats": repeats, "plan": [c["id"] for c in mf.cases], "max_usd": 5.0,
+        "environment": {"machine": "x86_64", "cpu_count": 4, "python": "3.12", "platform": "test"},
+        "invocation": "python -m bench live ...",
+    }
+    run = root / sha[:12] / ablation
+    (run / "ledgers").mkdir(parents=True)
+    for r in range(1, repeats + 1):
+        for i, case in enumerate(mf.cases):
+            ok = passed(case["id"], r) if passed else (i + r) % 3 != 0
+            tokens = None if case["id"] == "edit-fix-add" else 100
+            events = [
+                header,
+                {"event": "model_request", "request_id": "model-0001"},
+                {"event": "model_result", "request_id": "model-0001", "outcome": "ok",
+                 "usage": {"input_tokens": tokens, "output_tokens": tokens and 10, "reasoning_tokens": None},
+                 "cost": {"billed_usd": None, "estimated_usd": tokens and 0.001}},
+                {"event": "attempt_end", "case_id": case["id"], "category": case["category"], "repeat": r,
+                 "status": "finished" if ok else "timeout", "passed": ok, "reasons": [], "checks": {},
+                 "network_attempts": 0, "wall_seconds": 3.0},
+            ]
+            (run / "ledgers" / f"{case['id']}.r{r}.jsonl").write_text(
+                "\n".join(json.dumps(e, sort_keys=True) for e in events) + "\n", encoding="utf-8"
+            )
+    return run
+
+
+def test_live_report_is_deterministic_and_complete(tmp_path: Path) -> None:
+    base = _write_live_run(tmp_path, sha="b" * 40)
+    cur = _write_live_run(tmp_path, sha="c" * 40, passed=lambda cid, r: True)
+    abl = _write_live_run(tmp_path, sha="c" * 40, ablation="verify-off")
+    dirs = live_report.discover(tmp_path)
+    assert dirs == sorted([base, cur, abl])
+    first = live_report.render([live_report.load_run(d) for d in dirs])
+    second = live_report.render([live_report.load_run(d) for d in reversed(dirs)])
+    assert first == second
+    assert "(out of 20)" in first and "(out of 4)" in first
+    assert "| 1 | 20/20 |" in first
+    assert "variance" in first and "variance n/a" not in first
+    assert "Timed out:" in first and "`timeout`" in first
+    assert "Tokens are unknown in total" in first
+    assert "Estimated cost (not a bill): unknown in total" in first
+    assert "bbbbbbb / none vs ccccccc / none" in first
+    out = tmp_path / "RESULTS.md"
+    argv = ["report", "--format", "markdown", "--live", *map(str, dirs), "--out", str(out)]
+    assert bench_cli.main(argv) == 0
+    assert out.read_text(encoding="utf-8") == first
+
+
+def test_live_report_rejects_replay_only_ledgers(tmp_path: Path) -> None:
+    run = tmp_path / "replay-run"
+    shutil.copytree(BASELINE_RESULT.parent / "ledgers", run / "ledgers")
+    with pytest.raises(live_report.LedgerRejected, match="not a live ledger"):
+        live_report.load_run(run)
+    assert bench_cli.main(["report", "--live", str(run), "--out", str(tmp_path / "r.md")]) == 2
+    assert not (tmp_path / "r.md").exists()
+
+
+def test_live_report_rejects_incomplete_ledgers(tmp_path: Path) -> None:
+    run = _write_live_run(tmp_path)
+    victim = run / "ledgers" / "retr-deep-line.r2.jsonl"
+    lines = victim.read_text(encoding="utf-8").splitlines()
+    victim.write_text("\n".join(lines[:-1]) + "\n", encoding="utf-8")
+    with pytest.raises(live_report.LedgerRejected, match="no attempt_end"):
+        live_report.load_run(run)
+    victim.unlink()
+    with pytest.raises(live_report.LedgerRejected, match="incomplete run"):
+        live_report.load_run(run)
+
+
+def test_live_report_rejects_a_subset_unless_allowed(tmp_path: Path) -> None:
+    run = _write_live_run(tmp_path, repeats=1)
+    for path in (run / "ledgers").glob("edit-*.jsonl"):
+        path.unlink()
+    for path in (run / "ledgers").glob("*.jsonl"):
+        records = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()]
+        records[0]["plan"] = [c for c in records[0]["plan"] if not c.startswith("edit-")]
+        path.write_text("\n".join(json.dumps(x, sort_keys=True) for x in records) + "\n", encoding="utf-8")
+    with pytest.raises(live_report.LedgerRejected, match="not all 24"):
+        live_report.load_run(run)
+    assert live_report.load_run(run, allow_subset=True)["attempts"]
+
+
+def test_live_report_rejects_incompatible_runs(tmp_path: Path) -> None:
+    a = _write_live_run(tmp_path, sha="d" * 40)
+    b = _write_live_run(tmp_path, sha="e" * 40, model="other/model")
+    with pytest.raises(live_report.LedgerRejected, match="incompatible model"):
+        live_report.render([live_report.load_run(a), live_report.load_run(b)])
+    c = _write_live_run(tmp_path, sha="f" * 40, repeats=3)
+    with pytest.raises(live_report.LedgerRejected, match="incompatible repeats"):
+        live_report.render([live_report.load_run(a), live_report.load_run(c)])
+
+
+def test_relay_error_detail_keeps_the_upstream_reason() -> None:
+    body = {"error": {"message": "Provider returned error", "code": 400,
+                      "metadata": {"provider_name": "P", "raw": "messages.3: empty text block"}}}
+    detail = live._error_detail(body)
+    assert "Provider returned error" in detail and "provider=P" in detail and "empty text block" in detail
+    assert live._error_detail({}) == ""

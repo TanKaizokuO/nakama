@@ -12,6 +12,10 @@ shell commands. It complements [SAFETY.md](SAFETY.md), which covers file-write a
   for approval for risky ones, but an allowed interpreter (`python`, `node`, `make`, `pytest`
   running project code) can still do anything the user account can do. Treat the workspace's
   own code as trusted, or run the agent inside a container or VM you control.
+- Git hooks and repository config (`.git/hooks/*`, `.git/config`) run code during otherwise
+  allowed commands such as `git commit` or `git log`. The policy does not stop the agent from
+  writing those files with its file tools; treat a workspace the agent can write as able to
+  run code through git.
 - Process-group cleanup bounds the lifetime of what a command starts. A descendant that
   deliberately calls `setsid` or double-forks out of the group is not tracked.
 - Linux is the verified platform. Process-group handling uses POSIX `killpg`; other platforms
@@ -27,7 +31,7 @@ Every command is classified as one of:
 | Class | Behaviour | Examples |
 | :--- | :--- | :--- |
 | **allow** | Runs. | `ls`, `cat`, `grep`, `python -m pytest -q`, `git status`, `ruff check .`, writes such as `touch`/`mkdir`/`cp` inside the workspace |
-| **approval required** | Runs only after a yes in the **terminal** UI. Refused in every non-interactive mode. | package installs (`pip install`, `npm install`, `uv add`), network tools (`curl`, `wget`, `ssh`), `git push`/`pull`/`reset --hard`/`clean`/`config`, `rm -r`/`rm -f`, `find -exec`/`-delete`, `xargs`, shell scripts (`bash x.sh`), path-qualified programs (`./run.sh`), variable expansion (`$VAR`), env assignments (`FOO=1 cmd`), inline interpreter code (`python -c`, `node -e`/`-p`), reading credential files (`~/.ssh`, `.env`, `.netrc`), unknown programs |
+| **approval required** | Runs only after a yes in the **terminal** UI. Refused in every non-interactive mode. | package installs (`pip install`, `npm install`, `uv add`), network tools (`curl`, `wget`, `ssh`), `git push`/`pull`/`reset --hard`/`clean`/`config`, `rm -r`/`rm -f`, `find -exec`/`-delete`, `xargs`, shell scripts (`bash x.sh`), path-qualified programs (`./run.sh`), variable expansion (`$VAR`), env assignments (`FOO=1 cmd`), inline interpreter code (`python -c`, `node -e`/`-p`), `awk`/`gawk`/`mawk`/`nawk` (programs can call `system()`, pipe to commands and write files), pagers (`less`, `more`), `sed` scripts other than plain print/delete/substitute (`e`, `w`, `r`, `s///e`, `-f`), output-writing options (`sort -o`, `uniq IN OUT`, `tree -o`, `xxd IN OUT`, `yq -i`, `git diff --output`), program-running options (`sort --compress-program`, `rg --pre`, `ag --pager`, `git grep -O`, `git diff --ext-diff`), git aliases, external `git-<name>` programs and tool subcommands (`git difftool`, `bisect run`, `hook run`, `help`), `uv run`/`poetry run`/`pipenv run` of anything that is not itself allowed (the inner command is classified), reading credential files (`~/.ssh`, `.env`, `.netrc`), unknown programs |
 | **deny** | Never runs, approval or not. | privilege elevation (`sudo`, `su`, `doas`, `pkexec`); system-destructive commands (`mkfs`, `dd of=/dev/…`, `shutdown`, `mount`); `rm` of the workspace, home or an ancestor; writes or `cd` outside the workspace (`> /etc/x`, `cp a /tmp/b`, `ln -s /etc/passwd x`); piping into a shell or interpreter (`curl … \| sh`, `… \| python`); nested shell code (`bash -c`, `sh -c`); `eval`, `exec`, `source`; command or process substitution (`$(…)`, backticks, `<(…)`), `${…}`; subshells and grouping (`( … )`, `{ …; }`, function definitions); background jobs (`&`); here-documents; multi-line commands; overriding `PATH`, `LD_PRELOAD` and similar |
 
 How classification works:
@@ -38,7 +42,9 @@ How classification works:
    extracted; every write target must resolve inside the workspace.
 3. Every simple command is classified on its own (transparent wrappers such as `nohup`,
    `time` and `timeout` are unwrapped first). The most severe verdict wins.
-4. Anything not recognised needs approval. The policy prefers refusing a legitimate
+4. Anything not recognised needs approval. Allowlisted programs are allowed only in forms
+   that cannot run a program or write outside their stated operands; when that cannot be
+   shown without parsing a program (awk, sed scripts), the program needs approval. The policy prefers refusing a legitimate
    compound command to guessing that arbitrary shell code is safe.
 
 A single simple command without globs or expansions runs directly with `exec` (no shell).

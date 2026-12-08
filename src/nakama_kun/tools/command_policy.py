@@ -99,12 +99,17 @@ _READ_ONLY = frozenset(
         "ls", "cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "rg", "ag", "echo",
         "printf", "pwd", "true", "false", "test", "[", "which", "file", "stat", "du", "df",
         "sort", "uniq", "cut", "tr", "diff", "cmp", "tree", "basename", "dirname",
-        "realpath", "readlink", "date", "sleep", "seq", "nl", "column", "jq", "yq", "awk",
+        "realpath", "readlink", "date", "sleep", "seq", "nl", "column", "jq", "yq",
         "xxd", "od", "hexdump", "md5sum", "sha1sum", "sha256sum", "cksum", "uname",
-        "whoami", "id", "hostname", "printenv", "ps", "exit", "less", "more", "fold",
+        "whoami", "id", "hostname", "printenv", "ps", "exit", "fold",
         "paste", "comm", "join", "rev", "tac", "expr", "strings", "type", "locale",
     }
 )
+# awk programs can run ``system()``, pipe to/from commands and write files, and
+# the program text is not worth parsing: every awk needs approval.
+_AWK = frozenset({"awk", "gawk", "mawk", "nawk", "original-awk", "igawk", "pgawk"})
+# Pagers offer shell escapes (``!cmd``, ``v``) and ``+cmd`` start-up commands.
+_PAGERS = frozenset({"less", "more", "most", "pg"})
 _DEV_TOOLS = frozenset(
     {"python", "python3", "pytest", "py.test", "node", "ruff", "mypy", "black", "isort",
      "flake8", "pylint", "pyright", "coverage", "tox", "nox", "make", "tsc", "eslint",
@@ -143,6 +148,34 @@ _INSTALL_SUBCOMMANDS: dict[str, frozenset[str]] = {
     "uv": frozenset({"add", "remove", "sync", "lock", "pip", "tool", "publish", "self",
                      "python"}),
 }
+_INSTALL_SUBCOMMANDS["pnpm"] = _INSTALL_SUBCOMMANDS["pnpm"] | {"exec"}
+_INSTALL_SUBCOMMANDS["yarn"] = _INSTALL_SUBCOMMANDS["yarn"] | {"exec"}
+# ``<tool> run CMD`` executes CMD; the inner command is classified instead.
+_RUNNERS = frozenset({"uv", "poetry", "pipenv"})
+_RUN_NO_VALUE_OPTS = frozenset(
+    {"--locked", "--frozen", "--no-sync", "--offline", "--quiet", "-q", "--no-dev",
+     "--isolated", "--exact", "--no-project", "--active", "--no-progress", "--no-config",
+     "--no-cache", "--all-extras", "--all-groups", "--no-editable"}
+)
+# Local git subcommands that never run an external program on their own.  Anything
+# else may be an alias or an external ``git-<name>`` program (or ``difftool``,
+# ``bisect run``, ``hook run``...), so it needs approval.
+_GIT_LOCAL = frozenset(
+    {"", "status", "log", "diff", "show", "branch", "tag", "add", "commit", "checkout",
+     "switch", "restore", "reset", "stash", "merge", "cherry-pick", "revert", "blame",
+     "annotate", "rev-parse", "rev-list", "ls-files", "ls-tree", "cat-file", "describe",
+     "shortlog", "grep", "mv", "rm", "show-ref", "for-each-ref", "diff-tree", "diff-files",
+     "diff-index", "merge-base", "name-rev", "count-objects", "check-ignore", "check-attr",
+     "init", "notes", "whatchanged", "range-diff", "cherry", "show-branch", "symbolic-ref",
+     "version", "fsck", "verify-commit"}
+)
+# Global git options that are harmless; any other leading option needs approval.
+_GIT_SAFE_GLOBAL_OPTS = frozenset(
+    {"--no-pager", "-P", "--version", "--bare", "--no-optional-locks", "--no-replace-objects",
+     "--literal-pathspecs", "--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs"}
+)
+# Git options that run a program or write to an arbitrary path.
+_GIT_RISKY_ARGS = ("--output", "--ext-diff", "--open-files-in-pager", "--template")
 _GIT_APPROVAL = frozenset(
     {"push", "pull", "fetch", "clone", "clean", "rebase", "filter-branch", "filter-repo",
      "config", "remote", "submodule", "gc", "prune", "reflog", "update-ref", "worktree",
@@ -423,12 +456,25 @@ def _classify_segment(seg: _Segment, cwd: Path, root: Path) -> tuple[Verdict, st
                     return Verdict.DENY, f"dd writes outside the workspace: {dest}", cwd
         return Verdict.APPROVAL_REQUIRED, "raw copy with dd", cwd
 
+    if name in _AWK:
+        return (
+            Verdict.APPROVAL_REQUIRED,
+            f"awk programs can run commands and write files ({name})",
+            cwd,
+        )
+    if name in _PAGERS:
+        return Verdict.APPROVAL_REQUIRED, f"pager with shell escapes ({name})", cwd
+
+    sed_args = _parse_sed(args) if name == "sed" else None
+    if sed_args is not None and not sed_args.in_place:
+        if sed_args.unsafe:
+            return Verdict.APPROVAL_REQUIRED, "sed script may run commands or write files", cwd
+        return Verdict.ALLOW, "sed without in-place edit", cwd
+
     if name in _FILE_WRITERS:
         ops = _operands(args)
-        if name == "sed":
-            if not any(a == "-i" or a.startswith(("-i", "--in-place")) for a in args):
-                return Verdict.ALLOW, "sed without in-place edit", cwd
-            ops = ops[1:]  # first operand is the script
+        if sed_args is not None:
+            ops = sed_args.files
         if name in {"chmod", "chown", "chgrp"} and ops:
             ops = ops[1:]  # mode / owner
         for a in ops:
@@ -447,7 +493,13 @@ def _classify_segment(seg: _Segment, cwd: Path, root: Path) -> tuple[Verdict, st
                 return Verdict.APPROVAL_REQUIRED, "recursive or forced delete", cwd
         if name in {"chown", "chgrp"}:
             return Verdict.APPROVAL_REQUIRED, f"changes ownership ({name})", cwd
+        if sed_args is not None and sed_args.unsafe:
+            return Verdict.APPROVAL_REQUIRED, "sed script may run commands or write files", cwd
         return Verdict.ALLOW, f"{name} inside the workspace", cwd
+
+    risk = _output_or_exec_flag(name, args)
+    if risk:
+        return Verdict.APPROVAL_REQUIRED, risk, cwd
 
     if name in _NETWORK:
         return Verdict.APPROVAL_REQUIRED, f"network access ({name})", cwd
@@ -455,6 +507,8 @@ def _classify_segment(seg: _Segment, cwd: Path, root: Path) -> tuple[Verdict, st
         return Verdict.APPROVAL_REQUIRED, f"system package manager ({name})", cwd
 
     sub = next((a for a in args if not a.startswith("-")), "")
+    if name in _RUNNERS and "run" in args:
+        return _classify_runner(name, args, seg, cwd, root)
     if name in _INSTALL_SUBCOMMANDS:
         if sub in _INSTALL_SUBCOMMANDS[name]:
             return Verdict.APPROVAL_REQUIRED, f"package installation ({name} {sub})", cwd
@@ -466,15 +520,31 @@ def _classify_segment(seg: _Segment, cwd: Path, root: Path) -> tuple[Verdict, st
         rest = list(args)
         while rest and rest[0].startswith("-"):
             opt = rest.pop(0)
-            if opt in {"-c", "--config-env", "--exec-path"}:
+            if opt == "-C":
+                if rest:
+                    target = rest.pop(0)
+                    if _outside(target, cwd, root):
+                        return Verdict.DENY, f"git -C leaves the workspace: {target}", cwd
+                continue
+            if opt not in _GIT_SAFE_GLOBAL_OPTS:
                 return Verdict.APPROVAL_REQUIRED, f"git {opt} can run configured commands", cwd
-            if opt == "-C" and rest:
-                target = rest.pop(0)
-                if _outside(target, cwd, root):
-                    return Verdict.DENY, f"git -C leaves the workspace: {target}", cwd
         sub = rest[0] if rest else ""
         if sub in _GIT_APPROVAL:
             return Verdict.APPROVAL_REQUIRED, f"git {sub} changes remote or history state", cwd
+        if sub not in _GIT_LOCAL:
+            return (
+                Verdict.APPROVAL_REQUIRED,
+                f"git {sub} may run an alias, tool or external program",
+                cwd,
+            )
+        if any(a.startswith(_GIT_RISKY_ARGS) for a in rest) or (
+            sub == "grep" and _short_flag(rest, "O", "efmAB")
+        ):
+            return (
+                Verdict.APPROVAL_REQUIRED,
+                f"git {sub} option runs a program or writes a file",
+                cwd,
+            )
         if sub == "reset" and "--hard" in args:
             return Verdict.APPROVAL_REQUIRED, "git reset --hard discards work", cwd
         if sub == "branch" and any(a in {"-D", "-d", "--delete"} for a in args):
@@ -484,7 +554,8 @@ def _classify_segment(seg: _Segment, cwd: Path, root: Path) -> tuple[Verdict, st
         return Verdict.ALLOW, f"git {sub}".strip(), cwd
 
     if name == "find":
-        risky = {"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprintf", "-fls"}
+        risky = {"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf",
+            "-fls"}
         if risky & set(args):
             return Verdict.APPROVAL_REQUIRED, "find with -exec/-delete", cwd
         return Verdict.ALLOW, "find", cwd
@@ -543,6 +614,193 @@ def _node_inline_code(args: list[str]) -> bool:
         ):
             return True
     return False
+
+
+def _short_flag(args: list[str], flags: str, value_opts: str = "") -> bool:
+    """True when a short-option cluster in *args* contains any char of *flags*.
+
+    A char in *value_opts* takes the rest of its cluster as a value, so scanning
+    of that cluster stops there.  Scanning stops at ``--``.
+    """
+    for a in args:
+        if a == "--":
+            return False
+        if a.startswith("-") and not a.startswith("--") and len(a) > 1:
+            for ch in a[1:]:
+                if ch in flags:
+                    return True
+                if ch in value_opts:
+                    break
+    return False
+
+
+def _long_flag(args: list[str], names: tuple[str, ...]) -> bool:
+    """True when *args* has a long option ``--name`` or ``--name=value``."""
+    for a in args:
+        if a == "--":
+            return False
+        if any(a == n or a.startswith(n + "=") for n in names):
+            return True
+    return False
+
+
+def _output_or_exec_flag(name: str, args: list[str]) -> str:
+    """Reason when an allowlisted program gets an option that can write a file or
+    run a program; empty when no such option is present."""
+    if name == "sort" and (
+        _short_flag(args, "o", "kTSt") or _long_flag(args, ("--output", "--compress-program"))
+    ):
+        return "sort output file or compress program"
+    if name == "uniq" and len(_uniq_operands(args)) >= 2:
+        return "uniq writes its second operand"
+    if name == "tree" and (_short_flag(args, "o", "LPIHT") or _long_flag(args, ("--output",))):
+        return "tree writes an output file"
+    if name == "xxd" and len(_operands(args)) >= 2:
+        return "xxd writes its second operand"
+    if name == "yq" and (
+        _short_flag(args, "is", "pIofL")
+        or any(a.startswith(("--inplace", "--split", "--security")) for a in args)
+    ):
+        return "yq in-place edit, split output or system operator"
+    if name in {"rg", "ag"} and _long_flag(args, ("--pre", "--hostname-bin", "--pager")):
+        return f"{name} option runs an external program"
+    if name == "file" and (_short_flag(args, "C", "fmeFMP") or _long_flag(args, ("--compile",))):
+        return "file -C writes a compiled magic file"
+    return ""
+
+
+def _uniq_operands(args: list[str]) -> list[str]:
+    """INPUT/OUTPUT operands of ``uniq``, skipping the values of -f/-s/-w."""
+    out: list[str] = []
+    skip = after_dd = False
+    for a in args:
+        if skip:
+            skip = False
+        elif after_dd:
+            out.append(a)
+        elif a == "--":
+            after_dd = True
+        elif a in {"--skip-fields", "--skip-chars", "--check-chars"}:
+            skip = True
+        elif a.startswith("--"):
+            continue
+        elif a.startswith("-") and a != "-":
+            for i, ch in enumerate(a[1:]):
+                if ch in "fsw":
+                    skip = i == len(a) - 2
+                    break
+        else:
+            out.append(a)
+    return out
+
+
+@dataclass
+class _SedArgs:
+    files: list[str]
+    in_place: bool
+    unsafe: bool  # a script that may run commands or write files, or one we cannot see
+
+
+# One simple sed command: optional address, optional ``!``, then print/delete/quit/hold-space
+# commands or an ``s`` command whose flags exclude ``e`` and ``w``.
+_SED_ADDR = r"(?:\d+(?:~\d+)?|\$|/(?:[^/\\\n]|\\.)*/[IM]?)"
+def _sed_s_command(delim: str) -> str:
+    d = re.escape(delim)
+    part = rf"(?:[^{d}\\\n]|\\.)*"
+    return rf"s{d}{part}{d}{part}{d}[gpiImM0-9]*"
+
+
+_SED_S = "(?:" + "|".join(_sed_s_command(d) for d in "/|,#") + ")"
+_SED_CMD = rf"(?:{_SED_ADDR}(?:,(?:{_SED_ADDR}|\+\d+))?)?\s*!?\s*(?:[pdqQ=nNDPgGhHx]|{_SED_S})"
+_SED_SAFE_SCRIPT = re.compile(rf"\s*{_SED_CMD}(?:\s*;\s*{_SED_CMD})*\s*;?\s*")
+_SED_NO_ARG_LONG = frozenset(
+    {"--quiet", "--silent", "--regexp-extended", "--separate", "--unbuffered", "--null-data",
+     "--posix", "--follow-symlinks", "--binary", "--zero-terminated", "--sandbox", "--debug"}
+)
+
+
+def _sed_script_is_safe(script: str) -> bool:
+    return _SED_SAFE_SCRIPT.fullmatch(script) is not None
+
+
+def _parse_sed(args: list[str]) -> _SedArgs:
+    """Split ``sed`` arguments into files, in-place flag and script safety.
+
+    ``e``/``w``/``r`` commands and ``s///e``/``s///w`` run commands or touch files,
+    so only a small whitelist of script forms counts as safe; ``-f`` scripts are
+    never inspected.  ``--sandbox`` makes sed itself reject those commands.
+    """
+    scripts: list[str] = []
+    operands: list[str] = []
+    in_place = unsafe = sandbox = False
+    it = iter(args)
+    for a in it:
+        if a == "--":
+            operands.extend(it)
+            break
+        if a.startswith("--"):
+            opt, eq, val = a.partition("=")
+            if opt == "--sandbox":
+                sandbox = True
+            elif opt == "--in-place":
+                in_place = True
+            elif opt == "--expression":
+                scripts.append(val if eq else next(it, ""))
+            elif opt == "--line-length":
+                if not eq:
+                    next(it, None)
+            elif opt not in _SED_NO_ARG_LONG:
+                unsafe = True  # --file and anything unknown
+            continue
+        if a.startswith("-") and a != "-":
+            cluster = a[1:]
+            for i, ch in enumerate(cluster):
+                rest = cluster[i + 1 :]
+                if ch == "i":
+                    in_place = True
+                    break
+                if ch == "e":
+                    scripts.append(rest or next(it, ""))
+                    break
+                if ch == "l":
+                    if not rest:
+                        next(it, None)
+                    break
+                if ch not in "nErsubz":
+                    unsafe = True  # -f, --help and anything unknown
+                    break
+            continue
+        operands.append(a)
+    if not scripts and not unsafe and operands:
+        scripts.append(operands.pop(0))
+    if not sandbox and not all(_sed_script_is_safe(sc) for sc in scripts):
+        unsafe = True
+    return _SedArgs(operands, in_place, unsafe)
+
+
+def _classify_runner(
+    name: str, args: list[str], seg: _Segment, cwd: Path, root: Path
+) -> tuple[Verdict, str, Path]:
+    """``uv run`` / ``poetry run`` / ``pipenv run``: classify the command they execute.
+
+    Only options known to take no value are skipped; any other option could hide
+    the real command behind a value, so it needs approval.
+    """
+    idx = args.index("run")
+    if not all(a in _RUN_NO_VALUE_OPTS for a in args[:idx]):
+        return Verdict.APPROVAL_REQUIRED, f"{name} run with unrecognised options", cwd
+    rest = args[idx + 1 :]
+    while rest and rest[0].startswith("-"):
+        opt = rest.pop(0)
+        if opt == "--":
+            break
+        if opt not in _RUN_NO_VALUE_OPTS:
+            return Verdict.APPROVAL_REQUIRED, f"{name} run with unrecognised option {opt}", cwd
+    if not rest:
+        return Verdict.APPROVAL_REQUIRED, f"{name} run without a command", cwd
+    inner = _Segment(rest, [], [], seg.piped_into)
+    verdict, reason, _ = _classify_segment(inner, cwd, root)
+    return verdict, f"{name} run: {reason}", cwd
 
 
 def classify_command(cmd: str, workspace_root: str | os.PathLike[str]) -> PolicyDecision:

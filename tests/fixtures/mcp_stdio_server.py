@@ -9,7 +9,8 @@ Environment (all optional):
 
 Tools are harmless. ``echo`` returns its input prefixed with the server name,
 ``read_file`` shares a name with a built-in tool so the manager must rename it,
-and ``stall`` sleeps and never produces a result.
+``stall`` sleeps and never produces a result, and ``slow`` sleeps for the
+requested number of seconds.
 """
 
 from __future__ import annotations
@@ -45,6 +46,12 @@ def build_server(name: str) -> FastMCP:
         """Never returns within any test deadline."""
         await asyncio.sleep(3600)
         return "unreachable"
+
+    @server.tool()
+    async def slow(seconds: float) -> str:
+        """Sleep for the given seconds, then return."""
+        await asyncio.sleep(seconds)
+        return f"{name}:slept"
 
     return server
 

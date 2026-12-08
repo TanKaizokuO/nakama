@@ -31,6 +31,7 @@ Declared in [memory.py](../src/nakama_kun/config/memory.py):
 Declared in [mcp.py](../src/nakama_kun/config/mcp.py):
 - **`MCP_CONFIG_PATH`** (string, default: `mcp_config.json`): Persistent stdio server definition file.
 - **`MCP_SERVERS_JSON`** (string, optional): Stringified JSON specifying baseline stdio servers.
+- **`MCP_CALL_TIMEOUT_S`** (float > 0, default: `120`): Longest an MCP request (tool call or `list_tools`) may wait for its server, with or without a task budget. On expiry the call is cancelled and the tool returns an error; the session stays open. Under a task budget the effective bound is `min(MCP_CALL_TIMEOUT_S, remaining budget)`.
 
 ### E. Telegram Configuration (`TelegramSettings`)
 Declared in [telegram.py](../src/nakama_kun/config/telegram.py):

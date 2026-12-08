@@ -54,9 +54,10 @@ def route_from_supervisor(state: AgentState) -> str | list[str]:
         return "final_response"
 
     # Check for reviewer rejection cycle. Count over the whole history: the
-    # evidence gate can reject repeatedly while parallel spokes push older
-    # entries out of any fixed window, and the run must still end (as
-    # incomplete) at the final response node rather than at the recursion limit.
+    # evidence gate can reject repeatedly while spokes scheduled in the same
+    # step push older entries out of any fixed window, and the run must still
+    # end (as incomplete) at the final response node rather than at the
+    # recursion limit.
     history = state.get("agent_history") or []
     recent_reviewer_rejections = sum(
         1 for h in history
@@ -108,7 +109,7 @@ def route_from_supervisor(state: AgentState) -> str | list[str]:
         logger.info(f"[LangGraph] Supervisor routing to single node: {routed_nodes[0]}")
         return routed_nodes[0]
 
-    logger.info(f"[LangGraph] Supervisor routing to parallel nodes: {routed_nodes}")
+    logger.info(f"[LangGraph] Supervisor scheduling nodes together in one step: {routed_nodes}")
     return routed_nodes
 
 

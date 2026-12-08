@@ -60,7 +60,8 @@ The worker builds a `TaskBudget` from each case's `budgets` and passes it to `ru
 then fail on run status, and the case result records the budget outcome under `budget`. `model_calls` has no
 `TaskBudget` field and is only scored from the ledger after the run. The manifest has no token limit, so tokens
 keep the app default (or `NAKAMA_TASK_MAX_TOKENS`). The worker's own `wall_s` cap stays as a backstop (plus 5 s).
-Revisions without budget support (the pinned baseline) run unbudgeted, with `budget: null`.
+Revisions without budget support (the pinned baseline) run unbudgeted and their case results have no `budget`
+key, so the pinned baseline keeps the schema it was captured with and `replay --check` stays a strict equality.
 
 ## Replay
 
@@ -120,6 +121,15 @@ uv run python -m bench report --format markdown --live            # every run un
   The production provider abstraction is unchanged; message conversion reuses the app's `OpenRouterProvider`.
   Reasoning tokens count against `max_tokens`: at effort `max` a call can spend the app's whole 8192-token cap on
   reasoning and return no text (`finish_reason: length`), which the ledger records.
+- **Trailing assistant messages.** The app's coder node sends the earlier nodes' assistant messages last, and
+  some models (`anthropic/claude-haiku-5.5`) reject a conversation that does not end with a user message
+  (HTTP 400 "does not support assistant message prefill"). The relay appends one user turn `Continue.` to such
+  requests, for every revision alike; `model_result.appended_user_turn` records when it did, and the header pins
+  the rule under `payload_adjustments`. Production code is unchanged, so the app itself still fails this way
+  against such a model.
+- **Parallel attempts.** `--jobs N` runs N attempts at once. Each stages its own directory, all share one
+  spend meter (reservations are atomic), and each ledger is written as its attempt ends (so an interrupted run
+  keeps the finished ones), named by case and repeat only, so the ledger set does not depend on `--jobs`.
 - **Spend cap.** Before each call the relay reserves its worst-case cost (input bytes as an upper bound on input
   tokens, plus the output cap, at the highest pinned per-token price) and refuses the call if the running estimate
   plus reservations could pass `--max-usd`. That attempt ends `stopped:spend_cap` and every later attempt is

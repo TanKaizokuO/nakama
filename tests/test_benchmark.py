@@ -9,6 +9,8 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -446,7 +448,7 @@ def test_a_stalled_model_call_times_out_and_stays_in_the_denominator(
     result = runner.run_case(case, current_revision, "baseline", tmp_path / "work")
     assert result["status"] == "timeout"
     assert result["passed"] is False
-    assert result["budget"] is None
+    assert "budget" not in result  # no budget ran, so the pinned schema has no budget key
     summary = runner.summarize_cases([result])
     assert summary["fault"] == {"passed": 0, "total": 1}
 
@@ -514,7 +516,7 @@ def test_replay_runs_are_deterministic_and_both_adapters_agree(
     assert {c["adapter"] for c in right["cases"]} == {"baseline-adapter"}
     for case in left["cases"] + right["cases"]:
         case.pop("adapter")
-        case.pop("budget")  # the baseline adapter predates task budgets
+        case.pop("budget", None)  # the baseline adapter predates task budgets
     assert left["cases"] == right["cases"]
     assert all(c["ledger_summary"]["model_results_failed"] == 0 for c in first["cases"])
     assert first["summary"]["task"]["total"] == 3
@@ -754,6 +756,85 @@ def test_live_spend_cap_stops_the_run_and_marks_the_rest_not_run(
     ledger_path = tmp_path / "out" / "ledgers" / "retr-single-fact.r2.jsonl"
     ledger_end = json.loads(ledger_path.read_text(encoding="utf-8").splitlines()[-1])
     assert ledger_end["status"] == live.STATUS_NOT_RUN_BUDGET
+
+
+def test_relay_ends_a_trailing_assistant_conversation_with_a_user_turn() -> None:
+    # anthropic/claude-haiku-5.5 answers HTTP 400 "does not support assistant message
+    # prefill" when a request ends with an assistant message, as the coder node's does.
+    msgs = [{"role": "system", "content": "s"}, {"role": "user", "content": "u"},
+            {"role": "assistant", "content": "Retriever found X."}]
+    fixed, adjusted = live.end_with_user_turn(msgs)
+    assert adjusted and fixed[:3] == msgs and fixed[-1] == live.CONTINUE_TURN
+    assert live.end_with_user_turn(msgs[:2]) == (msgs[:2], False)
+    fake = FakeOpenRouter()
+    model = live.resolve_model(_fake_models()["data"], FAKE_MODEL, "max")
+    with (
+        tempfile.TemporaryDirectory() as tmp,
+        httpx.Client(base_url=live.OPENROUTER_BASE_URL, transport=fake.transport) as client,
+        live.Relay(Path(tmp) / "r.sock", client, FAKE_KEY, model,
+                   live.pinned_settings("max", 1024), live.SpendMeter(1.0)) as relay,
+    ):
+        reply = relay.process({"payload": {"messages": msgs}})
+        plain = relay.process({"payload": {"messages": msgs[:2]}})
+    assert reply["status_code"] == 200 and reply["appended_user_turn"] is True
+    assert plain["appended_user_turn"] is False
+    sent, sent_plain = fake.completions
+    assert sent["messages"][-1] == live.CONTINUE_TURN and sent["messages"][:3] == msgs
+    assert sent_plain["messages"] == msgs[:2]
+
+
+def test_spend_meter_reservations_are_atomic_across_threads() -> None:
+    meter = live.SpendMeter(cap_usd=0.01)
+    start = threading.Barrier(40)
+    granted: list[bool] = []
+
+    def grab() -> None:
+        start.wait(timeout=10)
+        granted.append(meter.reserve(0.003))
+
+    threads = [threading.Thread(target=grab) for _ in range(40)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert granted.count(True) == 3
+    assert meter.reserved_usd <= meter.cap_usd
+
+
+def test_run_attempts_runs_jobs_in_parallel_and_keeps_plan_order() -> None:
+    plan = [({"id": f"c{i}", "category": "retrieval"}, 1) for i in range(6)]
+    together = threading.Barrier(3)  # passes only if three attempts run at once
+    done: list[str] = []
+
+    def run_one(case: dict[str, Any], repeat: int) -> dict[str, Any]:
+        together.wait(timeout=10)
+        return {"id": case["id"], "category": "retrieval", "passed": True, "status": "finished"}
+
+    results = live.run_attempts(plan, run_one, live.SpendMeter(1.0), jobs=3,
+                                on_done=lambda res: done.append(res["id"]))
+    assert [r["id"] for r in results] == [c["id"] for c, _ in plan]
+    assert sorted(done) == sorted(r["id"] for r in results)
+
+
+def test_live_ledgers_are_the_same_for_any_number_of_jobs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(live.KEY_ENV, FAKE_KEY)
+
+    def ends(jobs: int) -> dict[str, dict[str, Any]]:
+        out = tmp_path / f"jobs{jobs}"
+        live.run_live(_live_config(tmp_path, repeats=3, jobs=jobs, out=out),
+                      transport=FakeOpenRouter().transport)
+        found = {}
+        for path in sorted((out / "ledgers").glob("*.jsonl")):
+            end = json.loads(path.read_text(encoding="utf-8").splitlines()[-1])
+            end.pop("wall_seconds")
+            found[path.name] = end
+        return found
+
+    serial, parallel = ends(1), ends(3)
+    assert list(serial) == [f"retr-single-fact.r{k}.jsonl" for k in (1, 2, 3)]
+    assert serial == parallel
 
 
 def test_live_refuses_to_overwrite_frozen_ledgers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

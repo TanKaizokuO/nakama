@@ -21,7 +21,8 @@ from bench import manifest
 
 ABLATION_ORDER = {"none": 0, "early-stop-off": 1, "verify-off": 2}
 TIMEOUT_STATUSES = ("timeout", "killed_timeout")
-COMPAT_KEYS = ("harness_version", "fixture_revision", "manifest_sha256", "fixtures_sha256", "settings", "repeats")
+COMPAT_KEYS = ("harness_version", "fixture_revision", "manifest_sha256", "fixtures_sha256", "settings", "repeats",
+               "payload_adjustments")
 
 
 class LedgerRejected(Exception):

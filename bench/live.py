@@ -47,6 +47,14 @@ LIVE_RESULTS = manifest.BENCH_DIR / "results" / "live"
 STATUS_NOT_RUN_BUDGET = "not_run:budget"
 STATUS_SPEND_CAP = "stopped:spend_cap"
 REQUEST_TIMEOUT_S = 180.0
+# Some models (anthropic/claude-haiku-5.5 among them) reject a conversation that
+# ends with an assistant message ("does not support assistant message prefill"),
+# with HTTP 400. The app's coder node sends the prior nodes' assistant messages
+# last, so the relay appends this user turn, identically for every revision.
+CONTINUE_TURN = {"role": "user", "content": "Continue."}
+PAYLOAD_ADJUSTMENTS = {
+    "trailing_assistant": "a request ending with an assistant message gets one user turn 'Continue.' appended",
+}
 # Per-message framing overhead added to the byte bound on input tokens.
 MESSAGE_OVERHEAD_TOKENS = 64
 REQUEST_OVERHEAD_TOKENS = 1024
@@ -272,6 +280,17 @@ def input_tokens_upper(payload: dict[str, Any]) -> int:
 # ---------------------------------------------------------------------------
 
 
+def end_with_user_turn(messages: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], bool]:
+    """Append :data:`CONTINUE_TURN` when *messages* end with an assistant message.
+
+    Benchmark-only request normalisation (the production provider is unchanged):
+    without it every such call is a provider 400, not a model answer.
+    """
+    if messages and messages[-1].get("role") == "assistant":
+        return [*messages, dict(CONTINUE_TURN)], True
+    return messages, False
+
+
 def _error_detail(data: Any) -> str:
     """OpenRouter's error message plus the upstream provider's own text, if any.
 
@@ -337,6 +356,8 @@ class Relay:
 
     def process(self, request: dict[str, Any]) -> dict[str, Any]:
         payload = request.get("payload") or {}
+        messages, adjusted = end_with_user_turn(list(payload.get("messages") or []))
+        payload = {**payload, "messages": messages}
         max_out = int(self._settings["max_tokens"])
         cap = request.get("output_cap")
         if isinstance(cap, int) and cap > 0:
@@ -346,7 +367,7 @@ class Relay:
         if not self.meter.reserve(worst):
             return {"refused": "spend_cap", "detail": self.meter.stopped}
         body: dict[str, Any] = {
-            "messages": payload.get("messages") or [],
+            "messages": messages,
             **self._settings,
             "model": self._model["id"],
             "max_tokens": max_out,
@@ -368,7 +389,10 @@ class Relay:
             except ValueError:
                 data = {}
             if resp.status_code != 200 or "choices" not in data:
-                return {"error_kind": "status", "status_code": resp.status_code, "detail": _error_detail(data)}
+                return {
+                    "error_kind": "status", "status_code": resp.status_code, "detail": _error_detail(data),
+                    "appended_user_turn": adjusted,
+                }
             estimated, provenance = self._estimate(data.get("usage"))
             data["bench_cost"] = {
                 "billed_usd": None,
@@ -376,7 +400,7 @@ class Relay:
                 "provenance": provenance,
                 "reservation_usd": round(worst, 6),
             }
-            return {"status_code": 200, "body": data}
+            return {"status_code": 200, "body": data, "appended_user_turn": adjusted}
         finally:
             self.meter.settle(worst, estimated)
 
@@ -446,26 +470,34 @@ def run_attempts(
     meter: SpendMeter,
     jobs: int,
     progress: Callable[[str], None] | None = None,
+    on_done: Callable[[dict[str, Any]], None] | None = None,
 ) -> list[dict[str, Any]]:
-    """Run *plan* in order; once the meter stops, every later attempt is ``not_run:budget``."""
+    """Run *plan* on up to *jobs* workers; results come back in plan order.
+
+    Each attempt stages its own directory, and the one :class:`SpendMeter` is
+    shared (its reservations are atomic), so the cap holds across workers. Once
+    the meter stops, every attempt not yet started is ``not_run:budget``.
+    *on_done* runs as each attempt finishes (e.g. to write its ledger at once);
+    *progress* lines arrive in completion order.
+    """
 
     def guarded(case: dict[str, Any], repeat: int) -> dict[str, Any]:
         if meter.stopped is not None:
-            return not_run_record(case, repeat, f"spend cap reached before start ({meter.stopped})")
-        res = run_one(case, repeat)
-        res["repeat"] = repeat
+            res = not_run_record(case, repeat, f"spend cap reached before start ({meter.stopped})")
+        else:
+            res = run_one(case, repeat)
+            res["repeat"] = repeat
+        if progress:
+            verdict = "PASS" if res["passed"] else "FAIL"
+            spent = meter.snapshot()["estimated_spend_usd"]
+            progress(f"{verdict} {_attempt_name(case['id'], repeat)} [{res['status']}] est_spend=${spent:.4f}")
+        if on_done:
+            on_done(res)
         return res
 
-    results: list[dict[str, Any]] = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(jobs, 1)) as pool:
         futures = [pool.submit(guarded, c, r) for c, r in plan]
-        for (case, repeat), fut in zip(plan, futures, strict=True):
-            res = fut.result()
-            results.append(res)
-            if progress:
-                verdict = "PASS" if res["passed"] else "FAIL"
-                progress(f"{verdict} {_attempt_name(case['id'], repeat)} [{res['status']}]")
-    return results
+        return [fut.result() for fut in futures]
 
 
 def run_live(config: LiveConfig, progress: Callable[[str], None] | None = None,
@@ -517,7 +549,10 @@ def run_live(config: LiveConfig, progress: Callable[[str], None] | None = None,
                         },
                         extra_env=ablation_env(config.ablation),
                     )
-                results = run_attempts(plan, run_one, meter, config.jobs, progress)
+                results = run_attempts(
+                    plan, run_one, meter, config.jobs, progress,
+                    on_done=lambda res: write_attempt(out, header, res),
+                )
     spend = meter.snapshot()
     write_live(out, header, results, spend)
     return {"out": str(out), "header": header, "results": results, "spend": spend}
@@ -548,6 +583,7 @@ def _header(
         "provider": {"name": "openrouter", "base_url": OPENROUTER_BASE_URL, "key_source": key_source.split(":")[0]},
         "model": model,
         "settings": settings,
+        "payload_adjustments": PAYLOAD_ADJUSTMENTS,
         "pricing_pinned_at": datetime.date.today().isoformat(),
         "ablation": config.ablation,
         "repeats": config.repeats,
@@ -561,25 +597,38 @@ def _header(
     }
 
 
-def write_live(out: Path, header: dict[str, Any], results: list[dict[str, Any]], spend: dict[str, Any]) -> None:
-    """One self-contained ledger per attempt: header, raw events, then the scored end record."""
+def write_attempt(out: Path, header: dict[str, Any], res: dict[str, Any]) -> None:
+    """Write one self-contained ledger (header, raw events, scored end record); idempotent.
+
+    Called as each attempt finishes, so a run that is interrupted keeps the
+    ledgers of every attempt that completed. File names depend only on the case
+    and repeat, so the ledger set is the same for any ``--jobs``.
+    """
+    if "_events" not in res:
+        return
+    events = res.pop("_events")
+    wall = round(float(res.pop("_wall", 0.0)), 2)
+    res["wall_seconds"] = wall
+    end = {
+        "event": "attempt_end", "case_id": res["id"], "category": res["category"],
+        "repeat": res["repeat"], "status": res["status"], "passed": bool(res["passed"]),
+        "reasons": res.get("reasons", []), "checks": res.get("checks", {}),
+        "network_attempts": res.get("network_attempts", 0), "wall_seconds": wall,
+    }
+    lines = [json.dumps(header, sort_keys=True)]
+    lines += [json.dumps(e, sort_keys=True, default=str) for e in events]
+    lines.append(json.dumps(end, sort_keys=True))
     ledgers = out / "ledgers"
     ledgers.mkdir(parents=True, exist_ok=True)
+    name = _attempt_name(res["id"], res["repeat"])
+    (ledgers / f"{name}.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def write_live(out: Path, header: dict[str, Any], results: list[dict[str, Any]], spend: dict[str, Any]) -> None:
+    """Write any ledger not yet written, then ``run.json`` with the spend summary."""
+    (out / "ledgers").mkdir(parents=True, exist_ok=True)
     for res in results:
-        events = res.pop("_events", [])
-        wall = round(float(res.pop("_wall", 0.0)), 2)
-        res["wall_seconds"] = wall
-        end = {
-            "event": "attempt_end", "case_id": res["id"], "category": res["category"],
-            "repeat": res["repeat"], "status": res["status"], "passed": bool(res["passed"]),
-            "reasons": res.get("reasons", []), "checks": res.get("checks", {}),
-            "network_attempts": res.get("network_attempts", 0), "wall_seconds": wall,
-        }
-        lines = [json.dumps(header, sort_keys=True)]
-        lines += [json.dumps(e, sort_keys=True, default=str) for e in events]
-        lines.append(json.dumps(end, sort_keys=True))
-        name = _attempt_name(res["id"], res["repeat"])
-        (ledgers / f"{name}.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        write_attempt(out, header, res)
     summary = {
         "header": header,
         "spend": spend,

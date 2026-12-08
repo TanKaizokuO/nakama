@@ -288,7 +288,7 @@ def run_case(
     if not source_ok:
         score.passed = False
         score.reasons.append(f"app was imported from {app_file}, not the staged revision")
-    return {
+    case_result: dict[str, Any] = {
         "id": cid,
         "category": case["category"],
         "passed": score.passed,
@@ -296,7 +296,6 @@ def run_case(
         "status": run.status,
         "checks": score.checks,
         "adapter": result.get("adapter"),
-        "budget": _budget_summary(result),
         "network_attempts": attempts,
         "ledger_summary": ledger.summarize(events),
         "workspace_changed_paths": canon.changed_paths(initial, final),
@@ -305,6 +304,13 @@ def run_case(
         "_events": events,
         "_wall": wall,
     }
+    # Only a run that applied a TaskBudget has a budget outcome. Revisions without
+    # budget support (the pinned baseline adapter) get no key at all, which keeps
+    # their artifact in the schema they were pinned with and keeps --check strict.
+    budget = _budget_summary(result)
+    if budget is not None:
+        case_result["budget"] = budget
+    return case_result
 
 
 def summarize_cases(cases: list[dict[str, Any]]) -> dict[str, Any]:

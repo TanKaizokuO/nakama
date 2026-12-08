@@ -136,6 +136,7 @@ class LiveProvider(LLMProvider):
             self._ledger.emit(
                 "model_result", request_id=request_id, outcome="error",
                 error=f"{reply.get('error_kind')} {reply.get('status_code')} {reply.get('detail')}"[:700],
+                appended_user_turn=reply.get("appended_user_turn"),
             )
             _raise_for(reply)
         data: dict[str, Any] = reply["body"]
@@ -179,6 +180,7 @@ class LiveProvider(LLMProvider):
                 "reservation_usd": cost.get("reservation_usd"),
             },
             latency_ms=round(latency * 1000, 1),
+            appended_user_turn=reply.get("appended_user_turn"),
         )
         return AIResponse(
             content=msg.get("content"),

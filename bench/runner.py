@@ -208,17 +208,25 @@ def _budget_summary(result: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
-def run_case(case: dict[str, Any], rev: Revision, adapter: str, work_root: Path) -> dict[str, Any]:
+def run_case(
+    case: dict[str, Any],
+    rev: Revision,
+    adapter: str,
+    work_root: Path,
+    live: dict[str, Any] | None = None,
+    extra_env: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Run and score one case. ``live`` switches the worker to the relay provider."""
     cid = case["id"]
-    work = work_root / cid
+    work = work_root / (live["attempt"] if live else cid)
     sandbox = work / "sandbox"
     sandbox.mkdir(parents=True)
     workspace = work / "workspace"
     shutil.copytree(manifest.FIXTURES_DIR / case["fixture"] / "workspace", workspace)
     initial = canon.snapshot(workspace)
     initial_all = canon.snapshot(workspace, include_runtime=True)
-    env = scrubbed_env(sandbox, rev.app_src)
-    spec = {
+    env = {**scrubbed_env(sandbox, rev.app_src), **(extra_env or {})}
+    spec: dict[str, Any] = {
         "case_id": cid,
         "goal": case["goal"],
         "workspace": str(workspace),
@@ -229,6 +237,8 @@ def run_case(case: dict[str, Any], rev: Revision, adapter: str, work_root: Path)
         "budgets": case["budgets"],
         "adapter": adapter,
     }
+    if live:
+        spec["live"] = live
     spec_path = work / "spec.json"
     spec_path.write_text(json.dumps(spec), encoding="utf-8")
     started = time.perf_counter()

@@ -86,6 +86,25 @@ def _sum_known(values: list[int | None]) -> int | None:
     return sum(v for v in values if v is not None)
 
 
+def _cost_summary(ok: list[dict[str, Any]]) -> dict[str, Any]:
+    """Replay has no cost; live sums per-call estimates, unknown if any call lacks one."""
+    if not any("cost" in e for e in ok):
+        return {
+            "billed_usd": None,
+            "estimated_usd": None,
+            "provenance": "replay: no provider call was made, so nothing was billed or estimated",
+        }
+    estimates = [(e.get("cost") or {}).get("estimated_usd") for e in ok]
+    known = [float(v) for v in estimates if v is not None]
+    return {
+        "billed_usd": None,
+        "estimated_usd": round(sum(known), 6) if len(known) == len(estimates) else None,
+        "estimated_usd_known_sum": round(sum(known), 6),
+        "calls_without_estimate": len(estimates) - len(known),
+        "provenance": "live: per-call estimates (OpenRouter usage.cost or pinned pricing), not a bill",
+    }
+
+
 def summarize(events: list[dict[str, Any]]) -> dict[str, Any]:
     """Aggregate a ledger into counts. Unknown usage is disclosed, never zeroed."""
     results = [e for e in events if e["event"] == "model_result"]
@@ -110,11 +129,7 @@ def summarize(events: list[dict[str, Any]]) -> dict[str, Any]:
             "input_tokens_known_sum": sum(v for v in inputs if v is not None),
             "output_tokens_known_sum": sum(v for v in outputs if v is not None),
         },
-        "cost": {
-            "billed_usd": None,
-            "estimated_usd": None,
-            "provenance": "replay: no provider call was made, so nothing was billed or estimated",
-        },
+        "cost": _cost_summary(ok),
         "tools": {
             "requested_by_model": requested,
             "reached_router": len(router_reqs),

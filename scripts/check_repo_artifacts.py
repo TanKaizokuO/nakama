@@ -20,9 +20,10 @@ from pathlib import Path
 # Blobs strictly larger than this many bytes fail the check (1 MiB).
 MAX_TRACKED_BYTES = 1024 * 1024
 
-# The pinned benchmark baseline is the only committed output allowed to look
-# like runtime data (its JSONL ledgers). Keep in sync with .gitignore.
-ALLOWED_PREFIXES: tuple[str, ...] = ("bench/results/08cb770/",)
+# The pinned replay baseline and the frozen live-run ledgers (the inputs of
+# bench/RESULTS.md) are the only committed output allowed to look like runtime
+# data. Keep in sync with .gitignore.
+ALLOWED_PREFIXES: tuple[str, ...] = ("bench/results/08cb770/", "bench/results/live/")
 
 # Directories the application or its tooling writes into the working tree.
 RUNTIME_DIRS: frozenset[str] = frozenset(

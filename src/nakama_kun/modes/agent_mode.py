@@ -355,7 +355,8 @@ class AgentMode(BaseMode):
 
         # ── LangGraph setup ────────────────────────────────────────────
         graph = compile_agent_graph(
-            self._chat_service, self._registry, self._router
+            self._chat_service, self._registry, self._router,
+            workspace_root=self._workspace_root,
         )
 
         initial_messages = list(history)
@@ -372,7 +373,9 @@ class AgentMode(BaseMode):
         )
 
         task_budget = TaskBudget.from_env()
-        initial_state = build_initial_state(user_task, initial_messages, task_budget)
+        initial_state = build_initial_state(
+            user_task, initial_messages, task_budget, workspace_root=self._workspace_root
+        )
 
         history.append(Message(role="user", content=user_task))
 

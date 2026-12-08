@@ -12,6 +12,7 @@ from __future__ import annotations
 import time
 import uuid
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from nakama_kun.ai.models.message import Message
@@ -19,6 +20,7 @@ from nakama_kun.ai.services.chat_service import ChatService
 from nakama_kun.ai.services.planner_service import PlannerService
 from nakama_kun.orchestration.budget import BudgetStop, TaskBudget, task_budget_scope
 from nakama_kun.orchestration.nodes import RESEARCH_THRESHOLD
+from nakama_kun.orchestration.retry_inputs import workspace_root_of
 from nakama_kun.orchestration.workflow import build_agent_graph
 from nakama_kun.tools import ToolRegistry, ToolRouter
 
@@ -44,12 +46,17 @@ class AgentRunResult:
 
 
 def build_initial_state(
-    goal: str, messages: list[Message], budget: TaskBudget | None = None
+    goal: str,
+    messages: list[Message],
+    budget: TaskBudget | None = None,
+    workspace_root: str | Path | None = None,
 ) -> dict[str, Any]:
     """Return the graph's starting state for *goal* with prior *messages*.
 
     ``task_budget`` is set only when a budget is given, so the state without
-    one matches the baseline adapter's (pinned revisions predate budgets).
+    one matches the baseline adapter's (pinned revisions predate budgets);
+    ``workspace_root`` likewise. It is the key the nodes read to scope
+    evidence collection and memory to the workspace instead of the cwd.
     """
     state: dict[str, Any] = {
         "goal": goal,
@@ -90,6 +97,8 @@ def build_initial_state(
     }
     if budget is not None:
         state["task_budget"] = budget
+    if workspace_root:
+        state["workspace_root"] = str(Path(workspace_root).resolve())
     return state
 
 
@@ -98,6 +107,7 @@ def compile_agent_graph(
     tool_registry: ToolRegistry,
     tool_router: ToolRouter,
     planner_service: PlannerService | None = None,
+    workspace_root: str | Path | None = None,
 ) -> Any:
     """Build and compile the agent graph for the given services."""
     return build_agent_graph(
@@ -105,6 +115,7 @@ def compile_agent_graph(
         planner_service=planner_service or PlannerService(chat_service),
         tool_registry=tool_registry,
         tool_router=tool_router,
+        workspace_root=str(Path(workspace_root).resolve()) if workspace_root else None,
     ).compile()
 
 
@@ -116,15 +127,21 @@ async def run_agent_task(
     history: list[Message] | None = None,
     thread_id: str | None = None,
     budget: TaskBudget | None = None,
+    workspace_root: str | Path | None = None,
 ) -> AgentRunResult:
     """Run *goal* through the compiled graph without any UI.
+
+    ``workspace_root`` is the directory the run is scoped to. When omitted it
+    is taken from the tool registry (the directory its tools run in), never
+    from the process cwd unless the registry has no workspace either.
 
     One :class:`TaskBudget` (fresh per call unless given) caps the whole run;
     see ``orchestration/budget.py``.
     """
     budget = budget or TaskBudget.from_env()
-    graph = compile_agent_graph(chat_service, tool_registry, tool_router)
-    state = build_initial_state(goal, history or [], budget)
+    root = str(Path(workspace_root).resolve()) if workspace_root else str(workspace_root_of(tool_registry))
+    graph = compile_agent_graph(chat_service, tool_registry, tool_router, workspace_root=root)
+    state = build_initial_state(goal, history or [], budget, workspace_root=root)
     config = {"configurable": {"thread_id": thread_id or str(uuid.uuid4())}}
 
     nodes: list[str] = []

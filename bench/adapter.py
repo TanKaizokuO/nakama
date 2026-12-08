@@ -8,6 +8,8 @@ checks that both adapters build the same initial state.
 
 from __future__ import annotations
 
+import inspect
+import os
 import time
 import uuid
 from typing import Any
@@ -64,12 +66,20 @@ async def run_agent_task(
     chat_service: ChatService,
     tool_registry: ToolRegistry,
     tool_router: ToolRouter,
+    workspace_root: str | None = None,
 ) -> dict[str, Any]:
+    graph_kwargs: dict[str, Any] = {}
+    # The workspace is passed to the graph factory where the revision accepts it
+    # (the process cwd is the workspace in the worker); the initial state stays
+    # byte-identical to the baseline's.
+    if "workspace_root" in inspect.signature(build_agent_graph).parameters:
+        graph_kwargs["workspace_root"] = os.path.realpath(workspace_root or os.getcwd())
     graph = build_agent_graph(
         chat_service=chat_service,
         planner_service=PlannerService(chat_service),
         tool_registry=tool_registry,
         tool_router=tool_router,
+        **graph_kwargs,
     ).compile()
     config = {"configurable": {"thread_id": str(uuid.uuid4())}}
     nodes: list[str] = []

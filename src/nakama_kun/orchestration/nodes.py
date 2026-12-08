@@ -1484,6 +1484,14 @@ def make_coder_agent_node(
     return coder_agent_node
 
 
+def _root_for(state: AgentState, workspace_root: str | None) -> str | None:
+    """The factory's workspace root, else the ``workspace_root`` the runner seeded into state."""
+    if workspace_root:
+        return workspace_root
+    seeded = state.get("workspace_root")
+    return str(seeded) if seeded else None
+
+
 def make_verifier_agent_node(workspace_root: str | None = None, chat_service: Any = None) -> Callable[[AgentState], Any]:
     """Factory creating the Verifier Agent Node.
 
@@ -1492,7 +1500,7 @@ def make_verifier_agent_node(workspace_root: str | None = None, chat_service: An
     async def verifier_agent_node(state: AgentState) -> dict[str, Any]:
         logger.info("[LangGraph] Verifier Agent Node starting...")
         from nakama_kun.agents.verifier import VerifierAgent
-        agent = VerifierAgent(workspace_root=workspace_root, chat_service=chat_service)
+        agent = VerifierAgent(workspace_root=_root_for(state, workspace_root), chat_service=chat_service)
         res = await agent.run(dict(state))
         return res
 
@@ -1598,7 +1606,7 @@ def make_reviewer_agent_node(chat_service: ChatService, workspace_root: str | No
             }
 
         from nakama_kun.agents.reviewer import ReviewerAgent
-        agent = ReviewerAgent(chat_service, workspace_root=workspace_root)
+        agent = ReviewerAgent(chat_service, workspace_root=_root_for(state, workspace_root))
         res = await agent.run(dict(state))
         return res
 
@@ -1632,8 +1640,9 @@ def make_final_response_node(
         plan = state.get("plan")
         task_type = state.get("task_type") or classify_task(goal)
 
-        snapshot = build_evidence_snapshot({**state, "task_type": task_type}, workspace_root)
-        await persist_verified_outcome_async(state, snapshot, workspace_root)
+        root = _root_for(state, workspace_root)
+        snapshot = build_evidence_snapshot({**state, "task_type": task_type}, root)
+        await persist_verified_outcome_async(state, snapshot, root)
         tool_runs = len(state.get("tool_results") or [])
         facts = f"{render_evidence_facts(snapshot)}\n- Total Tool Executions: {tool_runs} runs"
         logger.info(
@@ -1708,7 +1717,7 @@ def make_retriever_agent_node(chat_service: ChatService, workspace_root: str | N
     async def retriever_agent_node(state: AgentState) -> dict[str, Any]:
         logger.info("[LangGraph] Retriever Agent Node starting...")
         from nakama_kun.agents.retriever import RetrieverAgent
-        agent = RetrieverAgent(chat_service=chat_service, workspace_root=workspace_root)
+        agent = RetrieverAgent(chat_service=chat_service, workspace_root=_root_for(state, workspace_root))
         res = await agent.run(dict(state))
         return res
 

@@ -6,6 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TypedDict
 
+from nakama_kun.tools.safety import is_within_workspace
 from nakama_kun.utils.file_helpers import (
     format_size,
     get_home_dir,
@@ -54,6 +55,9 @@ def list_videos(
     # Use rglob if recursive, else glob
     pattern = "**/*" if recursive else "*"
     for item in folder_path.glob(pattern):
+        # Links whose target resolves outside the folder are skipped (fail closed)
+        if not is_within_workspace(item, folder_path):
+            continue
         if item.is_file() and item.suffix.lower() in extensions:
             stat_info = item.stat()
             video_files.append(

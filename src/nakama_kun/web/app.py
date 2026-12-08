@@ -24,7 +24,7 @@ from nakama_kun.ai.models.message import Message
 from nakama_kun.mcp.manager import MCPManager
 from nakama_kun.orchestration.nodes import RESEARCH_THRESHOLD
 from nakama_kun.orchestration.workflow import build_agent_graph
-from nakama_kun.tools.safety import assert_within_workspace
+from nakama_kun.tools.safety import assert_within_workspace, is_within_workspace
 from nakama_kun.web.auth import (
     SESSION_COOKIE,
     check_request_origin,
@@ -141,11 +141,14 @@ async def list_workspace_files() -> list[dict[str, Any]]:
     files_list = []
     root_path = Path(ctx.workspace_root)
     
-    for root, dirs, files in os.walk(root_path):
-        # Filter ignore dirs in-place
+    for root, dirs, files in os.walk(root_path, followlinks=False):
+        # Filter ignore dirs in-place; a symlinked dir is never descended (followlinks=False)
         dirs[:] = [d for d in dirs if d not in ignore_dirs]
         for file in files:
             full_path = Path(root) / file
+            # Skip links whose target resolves outside the workspace (fail closed)
+            if not is_within_workspace(full_path, root_path):
+                continue
             try:
                 rel_path = full_path.relative_to(root_path)
                 files_list.append({

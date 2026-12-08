@@ -66,6 +66,9 @@ class DirectoryScanner:
         Only files and folders not within the ignored directory set are collected.
         Traversal is bounded to self.max_files to prevent freezing on huge codebases.
         """
+        # Lazy: importing nakama_kun.tools pulls in rag, which imports this module.
+        from nakama_kun.tools.safety import is_within_workspace
+
         result = DirectoryScanResult()
 
         if not self.workspace_root.exists() or not self.workspace_root.is_dir():
@@ -75,9 +78,15 @@ class DirectoryScanner:
         file_count = 0
 
         # We'll use os.walk but modify dirs in-place to prune ignored directories
-        for root, dirs, files in os.walk(self.workspace_root):
-            # Prune ignored directories in-place so os.walk doesn't descend into them
-            dirs[:] = [d for d in dirs if d not in self.ignored_dirs]
+        for root, dirs, files in os.walk(self.workspace_root, followlinks=False):
+            # Prune ignored directories in-place so os.walk doesn't descend into them,
+            # and drop directory symlinks whose target resolves outside the workspace.
+            dirs[:] = [
+                d
+                for d in dirs
+                if d not in self.ignored_dirs
+                and is_within_workspace(Path(root) / d, self.workspace_root)
+            ]
 
             # Collect folder paths relative to the workspace root
             root_path = Path(root)
@@ -92,6 +101,8 @@ class DirectoryScanner:
                     break
 
                 file_path = root_path.joinpath(file_name)
+                if not is_within_workspace(file_path, self.workspace_root):
+                    continue
                 try:
                     stat = file_path.stat()
                 except OSError:

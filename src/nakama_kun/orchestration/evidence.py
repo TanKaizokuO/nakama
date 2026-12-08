@@ -490,9 +490,19 @@ class FileFingerprint:
         return cls(exists=data["exists"], sha256=digest if isinstance(digest, str) else None)
 
 
-def fingerprint_file(path: str | Path) -> FileFingerprint:
-    """Fingerprint *path* on disk (cheap: one read and a SHA-256)."""
+def fingerprint_file(path: str | Path, root: str | Path | None = None) -> FileFingerprint:
+    """Fingerprint *path* on disk (cheap: one read and a SHA-256).
+
+    With *root*, a path that resolves outside it (``..``, symlinked file or
+    directory) is never read: it fingerprints as absent (fail closed).
+    """
+    from nakama_kun.tools.safety import (
+        is_within_workspace,  # lazy: tools imports this module
+    )
+
     target = Path(path)
+    if root is not None and not is_within_workspace(target, root):
+        return FileFingerprint(exists=False, sha256=None)
     if not target.is_file():
         return FileFingerprint(exists=False, sha256=None)
     try:
@@ -660,11 +670,21 @@ def _display_path(path: Path, root: Path) -> str:
 
 
 def _workspace_has_tests(root: Path, max_files: int = 5000) -> bool:
+    from nakama_kun.tools.safety import (
+        is_within_workspace,  # lazy: tools imports this module
+    )
+
     seen = 0
     try:
-        for _dirpath, dirnames, filenames in os.walk(root):
-            dirnames[:] = [d for d in dirnames if d not in _SKIP_DIRS]
+        for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+            dirnames[:] = [
+                d
+                for d in dirnames
+                if d not in _SKIP_DIRS and is_within_workspace(Path(dirpath) / d, root)
+            ]
             for name in filenames:
+                if not is_within_workspace(Path(dirpath) / name, root):
+                    continue
                 if _TEST_FILE_RE.match(name):
                     return True
                 seen += 1
@@ -809,7 +829,7 @@ def build_evidence_snapshot(
     for resolved, (initial, afters) in _collect_writes(tool_results, root).items():
         records[resolved] = ArtifactRecord(
             path=_display_path(resolved, root),
-            state=_classify_write(initial, afters, fingerprint_file(resolved)),
+            state=_classify_write(initial, afters, fingerprint_file(resolved, root)),
             required=False,
             written=True,
         )
@@ -825,7 +845,7 @@ def build_evidence_snapshot(
         else:
             records[req_path] = ArtifactRecord(
                 path=_display_path(req_path, root),
-                state=ARTIFACT_UNCHANGED if fingerprint_file(req_path).exists else ARTIFACT_MISSING,
+                state=ARTIFACT_UNCHANGED if fingerprint_file(req_path, root).exists else ARTIFACT_MISSING,
                 required=True,
                 written=False,
             )

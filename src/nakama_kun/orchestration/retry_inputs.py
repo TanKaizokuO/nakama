@@ -33,6 +33,7 @@ from pathlib import Path
 from typing import Any, TypedDict
 
 from nakama_kun.orchestration.evidence import fingerprint_file
+from nakama_kun.tools.safety import is_within_workspace
 
 MAX_RELEVANT_FILES = 64
 _ABSENT = "<absent>"
@@ -114,7 +115,7 @@ def _python_dependencies(source: Path, root: Path) -> list[Path]:
         rel = Path(*module.split("."))
         for base in bases:
             for candidate in (base / rel.with_suffix(".py"), base / rel / "__init__.py"):
-                if candidate.is_file():
+                if is_within_workspace(candidate, root) and candidate.is_file():
                     found.append(candidate.resolve())
     for literal in literals:
         if not _PATH_TOKEN.fullmatch(literal):
@@ -123,15 +124,15 @@ def _python_dependencies(source: Path, root: Path) -> list[Path]:
             resolved = _resolve(literal, base)
             if resolved is not None and resolved.is_file():
                 found.append(resolved)
-    return found
+    return [p for p in found if is_within_workspace(p, root)]
 
 
 def _rel(path: Path, root: Path) -> str:
     return path.relative_to(root).as_posix()
 
 
-def _fingerprint(path: Path) -> str:
-    fp = fingerprint_file(path)
+def _fingerprint(path: Path, root: Path) -> str:
+    fp = fingerprint_file(path, root)
     if not fp.exists:
         return _ABSENT
     return fp.sha256 or _UNREADABLE
@@ -163,7 +164,13 @@ def infer_relevant_paths(
             if resolved.is_file():
                 seeds.append(resolved)
             elif resolved.is_dir() and resolved != root:
-                seeds.extend(sorted(p for p in resolved.rglob("*.py") if p.is_file())[:MAX_RELEVANT_FILES])
+                seeds.extend(
+                    sorted(
+                        p
+                        for p in resolved.rglob("*.py")
+                        if is_within_workspace(p, root) and p.is_file()
+                    )[:MAX_RELEVANT_FILES]
+                )
     for match in _PATH_TOKEN.finditer(error_text or ""):
         resolved = _resolve(match.group(0), root)
         if resolved is not None and resolved.is_file():
@@ -183,7 +190,7 @@ def infer_relevant_paths(
 
 def fingerprint_inputs(paths: Iterable[str], root: Path) -> dict[str, str]:
     """Content fingerprint (sha256, ``<absent>`` or ``<unreadable>``) per path."""
-    return {rel: _fingerprint(root / rel) for rel in paths}
+    return {rel: _fingerprint(root / rel, root) for rel in paths}
 
 
 def written_paths(tool_results: Iterable[dict[str, Any]], root: Path) -> list[str]:

@@ -439,11 +439,27 @@ def test_a_stalled_model_call_times_out_and_stays_in_the_denominator(
     case = _synthetic_case(
         tmp_path, monkeypatch, scripts.Script([], "never reached"), wall_s=2, stall=True
     )
-    result = runner.run_case(case, current_revision, "auto", tmp_path / "work")
+    # The baseline adapter predates task budgets, so only the worker's wall cap applies.
+    result = runner.run_case(case, current_revision, "baseline", tmp_path / "work")
     assert result["status"] == "timeout"
     assert result["passed"] is False
+    assert result["budget"] is None
     summary = runner.summarize_cases([result])
     assert summary["fault"] == {"passed": 0, "total": 1}
+
+
+def test_a_stalled_model_call_is_stopped_by_the_case_budget_as_stalled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, current_revision: runner.Revision
+) -> None:
+    case = _synthetic_case(
+        tmp_path, monkeypatch, scripts.Script([], "never reached"), wall_s=2, stall=True
+    )
+    result = runner.run_case(case, current_revision, "auto", tmp_path / "work")
+    # The budget cancels the stalled call at wall_s; the worker cap is only a backstop.
+    assert result["status"] == "stalled"
+    assert result["budget"]["limits"]["max_seconds"] == 2.0
+    summary = runner.summarize_cases([result])
+    assert summary["fault"]["total"] == 1
 
 
 def test_an_unscripted_request_is_a_replay_miss_not_a_model_answer(
@@ -454,6 +470,31 @@ def test_an_unscripted_request_is_a_replay_miss_not_a_model_answer(
     result = runner.run_case(case, current_revision, "auto", tmp_path / "work")
     assert result["status"] == "replay_miss"
     assert result["passed"] is False
+
+
+def test_case_budgets_are_enforced_and_a_budget_stop_is_a_scored_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, current_revision: runner.Revision
+) -> None:
+    # The script wants two tool calls; the case allows one.
+    script = scripts.Script(
+        [("list_files", {"path": "."}), ("read_file", {"path": "a.txt"})],
+        "The file a.txt contains x.",
+    )
+    case = _synthetic_case(tmp_path, monkeypatch, script)
+    case.update(
+        category="retrieval",
+        budgets={"wall_s": 60, "model_calls": 40, "tool_calls": 1},
+        oracle={"expected_facts": ["x"], "expected_sources": ["a.txt"]},
+    )
+    result = runner.run_case(case, current_revision, "auto", tmp_path / "work")
+    assert result["status"] == "budget_exhausted:tools"
+    assert result["passed"] is False
+    assert any("budget_exhausted:tools" in r for r in result["reasons"])
+    assert result["budget"]["outcome"] == "budget_exhausted:tools"
+    assert result["budget"]["limits"]["max_tool_calls"] == 1
+    assert result["budget"]["tool_calls_dispatched"] == 1
+    summary = runner.summarize_cases([result])
+    assert summary["task"] == {**summary["task"], "passed": 0, "total": 1}
 
 
 def test_replay_runs_are_deterministic_and_both_adapters_agree(
@@ -470,6 +511,7 @@ def test_replay_runs_are_deterministic_and_both_adapters_agree(
     assert {c["adapter"] for c in right["cases"]} == {"baseline-adapter"}
     for case in left["cases"] + right["cases"]:
         case.pop("adapter")
+        case.pop("budget")  # the baseline adapter predates task budgets
     assert left["cases"] == right["cases"]
     assert all(c["ledger_summary"]["model_results_failed"] == 0 for c in first["cases"])
     assert first["summary"]["task"]["total"] == 3

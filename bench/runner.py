@@ -196,6 +196,18 @@ def run_hidden_tests(case: dict[str, Any], final_ws: Path, work: Path) -> scorin
     return scoring.HiddenTestResult(passed + failed + errors, passed, failed, errors, code, timed_out)
 
 
+def _budget_summary(result: dict[str, Any]) -> dict[str, Any] | None:
+    """Deterministic slice of the task budget report (no timings); None if no budget ran."""
+    report = (result.get("metrics") or {}).get("budget")
+    if not isinstance(report, dict):
+        return None
+    return {
+        "outcome": report.get("outcome"),
+        "limits": report.get("limits"),
+        "tool_calls_dispatched": report.get("tool_calls_dispatched"),
+    }
+
+
 def run_case(case: dict[str, Any], rev: Revision, adapter: str, work_root: Path) -> dict[str, Any]:
     cid = case["id"]
     work = work_root / cid
@@ -214,6 +226,7 @@ def run_case(case: dict[str, Any], rev: Revision, adapter: str, work_root: Path)
         "ledger_path": str(work / "ledger.jsonl"),
         "result_path": str(work / "result.json"),
         "wall_budget_s": case["budgets"]["wall_s"],
+        "budgets": case["budgets"],
         "adapter": adapter,
     }
     spec_path = work / "spec.json"
@@ -273,6 +286,7 @@ def run_case(case: dict[str, Any], rev: Revision, adapter: str, work_root: Path)
         "status": run.status,
         "checks": score.checks,
         "adapter": result.get("adapter"),
+        "budget": _budget_summary(result),
         "network_attempts": attempts,
         "ledger_summary": ledger.summarize(events),
         "workspace_changed_paths": canon.changed_paths(initial, final),

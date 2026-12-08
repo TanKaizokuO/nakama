@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import importlib
+import inspect
 import json
 import os
 import sys
@@ -27,6 +28,35 @@ def _src_runner() -> Any | None:
         return importlib.import_module("nakama_kun.orchestration.runner")
     except ImportError:
         return None
+
+
+# The in-process wall-clock cap stays a hard backstop. The task budget gets the
+# case's own ``wall_s`` and stops the run first; the grace only covers the
+# budget's own teardown.
+WALL_BACKSTOP_GRACE_S = 5.0
+
+
+def _case_budget(spec: dict[str, Any], runner_module: Any | None) -> Any | None:
+    """Build the case's TaskBudget, or None when the revision has no budgets.
+
+    Manifest ``budgets`` maps ``wall_s`` to ``max_seconds`` and ``tool_calls``
+    to ``max_tool_calls``. ``model_calls`` has no TaskBudget field (it is
+    scored from the ledger) and the manifest has no token limit, so tokens keep
+    the documented default / ``NAKAMA_TASK_MAX_TOKENS`` override.
+    """
+    if runner_module is None:
+        return None
+    if "budget" not in inspect.signature(runner_module.run_agent_task).parameters:
+        return None
+    from nakama_kun.orchestration.budget import TaskBudget
+
+    limits = spec.get("budgets") or {}
+    overrides: dict[str, Any] = {}
+    if "wall_s" in limits:
+        overrides["max_seconds"] = float(limits["wall_s"])
+    if "tool_calls" in limits:
+        overrides["max_tool_calls"] = int(limits["tool_calls"])
+    return TaskBudget.from_env(**overrides)
 
 
 async def _run(spec: dict[str, Any], ledger: Ledger) -> dict[str, Any]:
@@ -54,10 +84,13 @@ async def _run(spec: dict[str, Any], ledger: Ledger) -> dict[str, Any]:
     adapter = "src-runner" if runner_module is not None else "baseline-adapter"
     ledger.emit("run_start", case_id=spec["case_id"], adapter_requested=spec.get("adapter", "auto"))
 
+    budget = _case_budget(spec, runner_module)
+
     async def invoke() -> dict[str, Any]:
         if runner_module is not None:
+            kwargs = {"budget": budget} if budget is not None else {}
             res = await runner_module.run_agent_task(
-                spec["goal"], chat_service, registry, router
+                spec["goal"], chat_service, registry, router, **kwargs
             )
             return dataclasses.asdict(res)
         from bench import adapter as baseline_adapter
@@ -65,7 +98,8 @@ async def _run(spec: dict[str, Any], ledger: Ledger) -> dict[str, Any]:
         return await baseline_adapter.run_agent_task(spec["goal"], chat_service, registry, router)
 
     try:
-        outcome = await asyncio.wait_for(invoke(), timeout=float(spec["wall_budget_s"]))
+        backstop = float(spec["wall_budget_s"]) + (WALL_BACKSTOP_GRACE_S if budget is not None else 0.0)
+        outcome = await asyncio.wait_for(invoke(), timeout=backstop)
         # A replay miss is its own outcome, never mistaken for a model answer.
         # The app swallows some provider errors (for example in the final
         # report node), so the ledger, not the exception, is the authority.

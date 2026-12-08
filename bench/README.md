@@ -50,6 +50,16 @@ in the denominators. Any attempted network access fails the case. Snapshots igno
 itself writes to its working directory (`nakama_telemetry.jsonl`, and so on); those are listed per case as
 `app_runtime_files_written_to_workspace`.
 
+## Case budgets
+
+The worker builds a `TaskBudget` from each case's `budgets` and passes it to `run_agent_task` (issue #11):
+`wall_s` becomes `max_seconds` and `tool_calls` becomes `max_tool_calls`. A budget stop ends the run as
+`budget_exhausted:time|tools` (or `stalled` when a dispatched call is cancelled at the deadline); task cases
+then fail on run status, and the case result records the budget outcome under `budget`. `model_calls` has no
+`TaskBudget` field and is only scored from the ledger after the run. The manifest has no token limit, so tokens
+keep the app default (or `NAKAMA_TASK_MAX_TOKENS`). The worker's own `wall_s` cap stays as a backstop (plus 5 s).
+Revisions without budget support (the pinned baseline) run unbudgeted, with `budget: null`.
+
 ## Replay
 
 A request's key is the hash of a canonical descriptor: the node that asked (from its system prompt), the tool
